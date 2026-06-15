@@ -69,7 +69,7 @@ zurück; der Orchestrator (Hauptsession) schreibt ihn nach `projekt/reviews/`.
 | `quellen-scanner`      | liest **ein** PDF → Kurz-Mapping (Durchgang 1)     | nein |
 | `quellenpruefer`       | setzt Quellenstatus (→ `CITABLE`)                  | nein |
 | `exzerpt-agent`        | gerichtete Extraktion pro Claim (Durchgang 2)      | nein |
-| `gliederung`           | grobe Struktur aus der Frage, Umfangsbudget        | nein |
+| `gliederung`           | Architekt: grobe Struktur + Pflichtbausteine je Kapitel, Umfangsbudget | nein |
 | `argumentation`        | Claim-Evidence-Plan eines Kapitels                 | nein |
 | `schreibagent`         | **einziger** Verfasser des Haupttexts              | **ja** |
 | `roter-faden`          | Logik, Übergänge, Bezug zur Frage                  | nein |

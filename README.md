@@ -63,3 +63,6 @@ Danach `/vorgaben` und `/stilprofil` für die neue Arbeit erneut ausführen. `so
 - Forschungsfrage und Gliederung dürfen Subagenten nicht schreiben (nur der Mensch).
 - Vor dem finalen Build verhindert `validate-citations.py`, dass nicht belegte Behauptungen oder
   nicht zitierfähige Quellen ins Dokument gelangen.
+- Parallele Arbeit (PDF-Scan, Prüfer) nutzt normale **parallele Subagents** — **kein „Agent Teams"**
+  nötig, nichts zu aktivieren. (Agent Teams wäre nur für die optionale „konkurrierende
+  Gutachter"-Erweiterung und müsste separat per `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` aktiviert werden.)

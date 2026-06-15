@@ -83,5 +83,7 @@ unverändert und profitiert von Verbesserungen über alle Arbeiten hinweg.
 
 - Optionaler PreToolUse-Hook auf den finalen Pandoc-Befehl als unumgehbares Hard-Gate.
 - `SubagentStop`-Hook, der neu eingeführte Nicht-`CITABLE`-Schlüssel meldet.
-- Konkurrierende Gutachter via Agent Teams.
+- Konkurrierende Gutachter via **Agent Teams** — *aktuell nicht verwendet*. Das System nutzt **parallele
+  Subagents** (laufen ohne Aktivierung). „Agent Teams" ist ein separates, experimentelles Feature und
+  müsste erst per `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` (settings.json/Umgebung) eingeschaltet werden.
 - Methodik-Mini-Modul für empirische Arbeiten.

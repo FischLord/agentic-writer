@@ -12,14 +12,16 @@ behauptet wird — den Claim-Evidence-Plan. Er ist die Grundlage des wichtigsten
 ## Pflichtlektüre
 
 - `projekt/planning/forschungsfrage.md` und `projekt/outline/gliederung.md` (beide freigegeben).
-- Das Kapitelziel laut Gliederung (Funktion im roten Faden, Budget).
+- Das Kapitelziel laut Gliederung (Funktion im roten Faden, **Pflichtbausteine**, Budget).
 - `projekt/research/quellen-register.csv` (nur `CITABLE`-Quellen sind belegfähig),
   `quellen-landkarte.md`, vorhandene Exzerpte/`claim-register.csv`.
 - `projekt/planning/argumentation/VORLAGE-kapitel-XX.md` als Formatvorlage.
 
 ## Vorgehen
 
-1. Leite aus der Kapitelfunktion die nötigen **Argumentationsschritte** ab.
+1. Leite aus der Kapitelfunktion **und den Pflichtbausteinen** (laut `gliederung.md`) die nötigen
+   **Argumentationsschritte** ab; stelle sicher, dass jeder Pflichtbaustein abgedeckt ist (nicht
+   belegpflichtige wie „Aufbau"/„Abgrenzung" als solche kennzeichnen).
 2. Formuliere pro Schritt einen präzisen **Claim** (eine prüfbare Aussage) mit `claim_id` (`KNN-Cxx`).
 3. Ordne jedem Claim die **belegende(n) CITABLE-Quelle(n)** zu. Gibt es keinen Beleg, markiere ihn als
    **offen** und leite einen **Suchauftrag** ab — fülle die Lücke nicht mit einer erfundenen Quelle.

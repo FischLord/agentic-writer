@@ -23,6 +23,17 @@
 
 > Einleitung und Fazit werden inhaltlich **zuletzt** geschrieben, auch wenn sie hier oben/unten stehen.
 
+## Pflichtbausteine je Kapitel
+
+> Was muss inhaltlich in jedem Kapitel vorkommen — vom `gliederung`-Agenten (Architekt) festgelegt,
+> an Thema und `vorgaben.md` angepasst. Der `argumentation`-Agent deckt sie im Claim-Plan ab; der
+> `roter-faden`-Prüfer kontrolliert ihr Vorhandensein.
+
+- **Kap. 1 — Einleitung:** Hinführung/Relevanz · Problemstellung · Forschungsfrage & Zielsetzung · Abgrenzung · methodisches Vorgehen · Aufbau der Arbeit
+- **Kap. 2 — `TBD`:** `TBD`
+- **… — `TBD`:** `TBD`
+- **Kap. n — Fazit:** Beantwortung der Forschungsfrage · Kernergebnisse · Limitationen · Ausblick (keine neuen Belege)
+
 ## Argumentationslinie (roter Faden in einem Satz pro Kapitel)
 
 1. `TBD`

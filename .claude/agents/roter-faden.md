@@ -21,6 +21,8 @@ Forschungsfrage hinarbeitet. Du änderst nichts — du berichtest.
 3. Bleibt der Bezug zur Forschungsfrage durchgehend erkennbar?
 4. Gibt es Brüche, Wiederholungen, Sprünge oder unbegründete Wendungen?
 5. Erfüllt das Kapitel seine Funktion im roten Faden (laut Gliederung)?
+6. Enthält das Kapitel alle laut `gliederung.md` geforderten **Pflichtbausteine** (z. B. Einleitung:
+   Forschungsfrage, Zielsetzung, Abgrenzung, Aufbau)? Fehlende oder fehlplatzierte Bausteine → Befund.
 
 ## Ausgabe (als finale Nachricht)
 
