@@ -1,0 +1,18 @@
+# Echte PDFs bleiben lokal (Urheberrecht, Größe) — werden nie eingecheckt
+projekt/sources/**
+!projekt/sources/.gitkeep
+
+# Generierte Ausgabedokumente (reproduzierbar aus Markdown + Pandoc)
+projekt/build/out/**
+!projekt/build/out/.gitkeep
+
+# Python-/OS-Müll
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+~$*.docx
+
+# Editor
+.vscode/
+.idea/

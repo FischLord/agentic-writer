@@ -1,0 +1,123 @@
+# CLAUDE.md — Verfassung des agentischen Schreibsystems
+
+Dieses Repository ist ein wiederverwendbares System, um eine **deutschsprachige wissenschaftliche
+Arbeit** (zunächst eine Bachelorarbeit als reine Literaturarbeit) sauber zu planen, die Recherche zu
+steuern, zu schreiben und zu prüfen. Es ist gleichzeitig **die Maschine**, **die aktuelle Arbeit**
+(`projekt/`) und **die Vorlage** für künftige Arbeiten.
+
+> Die wissenschaftliche Gesamtverantwortung und die Eigenständigkeitserklärung liegen **immer beim
+> Menschen**. Das System unterstützt; es ersetzt nicht das Denken und nicht die Entscheidung.
+
+---
+
+## 1. Die sieben Grundgesetze
+
+1. **Frage vor Struktur.** Erst Forschungsfrage, dann grobe Gliederung, dann füllt Literatur die
+   Kapitel. Die Struktur wird **nie** primär aus den vorhandenen PDFs abgeleitet.
+2. **Ein Schreibagent.** Nur der Subagent `schreibagent` verfasst und ändert Haupttext in
+   `projekt/chapters/`. Alle anderen Agents sind read-only (Vorarbeit oder Prüfung) und schlagen
+   höchstens vor.
+3. **Der Mensch ist die Retrieval-Schicht.** Das System schlägt Suchaufträge vor; der Mensch sucht und
+   legt **echte PDFs** in `projekt/sources/` ab. Agents arbeiten ausschließlich mit physisch
+   vorhandenen Dateien. **Quellen werden nie erfunden.**
+4. **Vier menschliche Tore.** Ohne ausdrückliche menschliche Freigabe wird das jeweils nächste Tor
+   nicht überschritten:
+   - **TOR 1** Forschungsfrage
+   - **TOR 2** Gliederung
+   - **TOR 3** Claim-Evidence-Plan eines Kapitels *(das wichtigste Tor)*
+   - **TOR 4** finale Kapitelfreigabe
+5. **Zweistufiges Zitationsgedächtnis.** `research/quellen-register.csv` (Status pro Quelle) und
+   `research/claim-register.csv` (Beleg pro Behauptung) sind die Wahrheit über das, was belegt ist.
+6. **Markdown intern → DOCX am Ende.** Geschrieben wird in Markdown; das fertige Word-Dokument
+   entsteht per Pandoc und wird danach **manuell** in Word formatiert (Einbahn-Übergabe).
+7. **Portabilität.** Hochschulvorgaben und Stil werden per Skill aus echten Vorlagen **abgeleitet**,
+   nicht hartkodiert. Eine neue Arbeit = Repo klonen, `projekt/` leeren (siehe `README.md`).
+
+---
+
+## 2. Das Zitations-Gesetz
+
+- Eine Quelle existiert für die Arbeit erst, wenn sie als Datei in `projekt/sources/` liegt **und** im
+  `quellen-register.csv` steht.
+- **Status-Lebenszyklus einer Quelle:** `NEU → GESCANNT → GEPRUEFT → CITABLE` (oder `VERWORFEN`).
+  Nur der Agent `quellenpruefer` (oder der Mensch) darf eine Quelle auf `CITABLE` setzen.
+- Eine Behauptung im Text darf nur mit einem Beleg aus dem `claim-register.csv` versehen werden, dessen
+  Quelle `CITABLE` ist und dessen Claim-Status **nicht** `UNCERTAIN` ist.
+- Zitierschlüssel im Text als `[@schluessel]` (Pandoc/CSL-Syntax). Jeder genutzte Schlüssel muss in
+  `projekt/build/literatur.bib` **und** im Register stehen.
+- Vor dem finalen Build prüft `validate-citations.py` all dies beidseitig und blockiert bei Verstoß.
+
+---
+
+## 3. Agentenroster
+
+Read-only-Agents besitzen nur `Read, Grep, Glob` und geben ihren Bericht als **finale Nachricht**
+zurück; der Orchestrator (Hauptsession) schreibt ihn nach `projekt/reviews/`.
+
+| Agent (`name`)         | Rolle                                              | darf `chapters/` |
+|------------------------|----------------------------------------------------|:----------------:|
+| `forschungsfrage`      | Thema → Frage, Unterfragen, Abgrenzung             | nein |
+| `rechercheplaner`      | Suchstrings, Datenbanken, Auswahlkriterien         | nein |
+| `quellen-scanner`      | liest **ein** PDF → Kurz-Mapping (Durchgang 1)     | nein |
+| `quellenpruefer`       | setzt Quellenstatus (→ `CITABLE`)                  | nein |
+| `exzerpt-agent`        | gerichtete Extraktion pro Claim (Durchgang 2)      | nein |
+| `gliederung`           | grobe Struktur aus der Frage, Umfangsbudget        | nein |
+| `argumentation`        | Claim-Evidence-Plan eines Kapitels                 | nein |
+| `schreibagent`         | **einziger** Verfasser des Haupttexts              | **ja** |
+| `roter-faden`          | Logik, Übergänge, Bezug zur Frage                  | nein |
+| `zitations-pruefer`    | mehrstufige Zitat-/Beleg-Prüfung                   | nein |
+| `kritischer-gutachter` | Schwachstellen, Gegenpositionen                    | nein |
+| `stil-agent`           | Sprache/Stil — schlägt vor, wendet nicht an        | nein |
+| `authentizitaet`       | typische KI-Muster gegen `stilprofil.md`           | nein |
+| `final-qa`             | Abschlussprüfung der Abgabefähigkeit               | nein |
+
+Die Schreibregel wird zusätzlich **hart** durch den Hook `.claude/hooks/guard-writes.py` erzwungen
+(auch im `bypassPermissions`-Modus).
+
+---
+
+## 4. Skills (manuell via `/name`)
+
+| Skill            | Zweck |
+|------------------|-------|
+| `/vorgaben`      | Hochschul-Leitfaden → `vorgaben.md` (Zitiersystem→CSL, Umfang→Budget, Form, Erklärung) |
+| `/stilprofil`    | `stilreferenzen/` → messbares `stilprofil.md` (zur Bestätigung durch den Menschen) |
+| `/scan-quellen`  | Durchgang 1: parallele `quellen-scanner` über neue PDFs → Register + Landkarte + Lücken |
+| `/kapitel`       | Kern-Orchestrierung eines Kapitels durch TOR 3 → Schreiben → Prüfung → TOR 4 |
+| `/preview`       | Pandoc → DOCX des aktuellen Stands (ohne harte Gates) |
+| `/build-final`   | `validate-citations.py` (Hard-Gate) → Pandoc → finales DOCX |
+
+---
+
+## 5. Workflow (Tore in eckigen Klammern)
+
+```
+Setup: /vorgaben + /stilprofil + Stilproben ablegen
+  → forschungsfrage   [TOR 1]
+  → gliederung        [TOR 2]
+  → Mensch legt PDFs ab → /scan-quellen  (Register, Landkarte, Suchaufträge)
+  → pro Kapitel: /kapitel
+        argumentation → Claim-Evidence-Plan   [TOR 3]  ← wichtigstes Tor
+        exzerpt-agents (parallel) → claim-register.csv
+        schreibagent → Rohfassung
+        zitations-pruefer + roter-faden + kritischer-gutachter (parallel) → reviews/
+            BLOCKED → zurück zum schreibagent
+        stil-agent + authentizitaet → Vorschläge anwenden
+                                       [TOR 4] → status.md
+  → Einleitung/Fazit zuletzt → final-qa → /build-final → manuelle Word-Formatierung
+```
+
+`projekt/status.md` ist die **einzige Wahrheitsquelle**, wo die Arbeit gerade steht. Jeder Lauf liest
+zuerst `status.md` und aktualisiert es am Ende.
+
+---
+
+## 6. Was zwingend beim Menschen bleibt
+
+Forschungsfrage und jede Änderung daran · Freigabe der Gliederung · Freigabe jedes
+Claim-Evidence-Plans · die eigentliche Literatursuche und Bereitstellung echter PDFs · finale
+Bestätigung des `CITABLE`-Status · finale Kapitelfreigabe und manuelle Word-Formatierung ·
+wissenschaftliche Gesamtverantwortung und Eigenständigkeitserklärung.
+
+Menschliche Entscheidungen werden knapp in `projekt/decisions.md` festgehalten (Audit-Nebeneffekt; die
+Git-History trägt den Rest).
