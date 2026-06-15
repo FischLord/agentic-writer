@@ -8,6 +8,9 @@ trennt strikt zwischen **einem** schreibenden Agenten und vielen prüfenden.
 Die wissenschaftliche Verantwortung bleibt beim Menschen. Details siehe `CLAUDE.md` (Regeln) und
 `docs/SPEC.md` (Begründung).
 
+> **Neu hier und nicht technisch?** → Lies **`ANLEITUNG.md`**: eine Schritt-für-Schritt-Bedienung in
+> Alltagssprache, ganz ohne Vorkenntnisse. Diese README ist die technische Kurzfassung.
+
 ## Was ist was?
 
 - `CLAUDE.md` — die Verfassung (Regeln, Tore, Roster, Zitations-Gesetz). Wird von Claude automatisch gelesen.
