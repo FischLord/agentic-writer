@@ -44,6 +44,9 @@ an den `schreibagent` zur Überarbeitung (zurück zu c), bis alle **OK**.
 ### e) Stil & Authentizität
 Starte `stil-agent` und `authentizitaet`. Lass den `schreibagent` (oder den Menschen) die
 angenommenen Vorschläge einarbeiten. Normverstöße sind verpflichtend, Stilempfehlungen optional.
+Da inhaltliche Umformulierungen Belege verschieben können: Nach dem Einarbeiten läuft der
+`zitations-pruefer` **erneut** über die geänderten Stellen. Driftet ein Beleg (Claim ≠ Textaussage),
+fällt der Claim auf `OFFEN` zurück → zurück zu (c). Erst wenn alle Belege wieder sitzen, weiter zu TOR 4.
 
 ### f) Finale Kapitelfreigabe — TOR 4
 Lege dem Menschen das fertige Kapitel samt Prüfberichten vor. Nach Freigabe: `status.md` (Kapiteltabelle,

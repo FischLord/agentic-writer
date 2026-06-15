@@ -17,7 +17,8 @@ gerichtet). Lies das PDF tatsächlich; arbeite nur mit dem, was darin steht.
 
 ## Vorgehen
 
-1. Bibliografische Daten erfassen: Autor(en), Jahr, Titel, Publikationstyp.
+1. Bibliografische Daten erfassen: Autor(en), Jahr, **Auflage/Ausgabe** (für `auflage` — relevant für
+   spätere Seitenzahlen), Titel, Publikationstyp.
 2. Schlage einen **Zitierschlüssel** vor (`nachnamejahr`, z. B. `mueller2021`; bei Kollision Suffix a/b).
 3. Inhalt in 3–5 Sätzen zusammenfassen.
 4. Zuordnen: Welche Aspekte/Unterfragen der Forschungsfrage berührt die Quelle?
@@ -27,7 +28,7 @@ gerichtet). Lies das PDF tatsächlich; arbeite nur mit dem, was darin steht.
 ## Ausgabe (als finale Nachricht)
 
 Eine Registerzeile im Schema von `quellen-register.csv`
-(`key,autor,jahr,titel,typ,datei,relevanz,status,geprueft_von,notiz`) mit **Status `GESCANNT`**,
+(`key,autor,jahr,auflage,titel,typ,datei,relevanz,status,geprueft_von,notiz`) mit **Status `GESCANNT`**,
 plus das 3–5-Satz-Mapping für die Landkarte. Setze **niemals** selbst `CITABLE` (das macht der
 `quellenpruefer`). `/scan-quellen` sammelt deine Ausgabe und schreibt sie ins Register.
 

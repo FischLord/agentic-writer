@@ -9,6 +9,7 @@ CSV-Dateien tragen keine Kommentare — hier stehen die Spalten- und Statusbedeu
 | `key`         | Zitierschlüssel (BibTeX-Key), z. B. `mueller2021`. Muss mit `literatur.bib` übereinstimmen. |
 | `autor`       | Nachname(n) bzw. Körperschaft |
 | `jahr`        | Erscheinungsjahr |
+| `auflage`     | Auflage/Ausgabe, auf die sich die Seitenzahlen beziehen (z. B. `3. Aufl. 2019`). **Verschiedene Auflagen → verschiedene Seiten.** Leer lassen, wenn nur eine Ausgabe existiert. |
 | `titel`       | Kurztitel |
 | `typ`         | `monografie` / `artikel` / `sammelband` / `bericht` / `online` / … |
 | `datei`       | Dateiname in `sources/` (oder leer, falls noch nicht vorhanden) |
@@ -18,8 +19,12 @@ CSV-Dateien tragen keine Kommentare — hier stehen die Spalten- und Statusbedeu
 | `notiz`       | Freitext |
 
 **Status-Lebenszyklus:** `NEU → GESCANNT → GEPRUEFT → CITABLE` oder `VERWORFEN`.
-Nur `quellenpruefer` oder der Mensch dürfen `CITABLE` setzen. Nur `CITABLE`-Quellen dürfen im Text
-zitiert werden.
+- `NEU` — im Register vermerkt, noch nicht gelesen.
+- `GESCANNT` — Durchgang 1: überflogen und kartiert (`quellen-scanner`).
+- `GEPRUEFT` — Metadaten stimmen, **Volltext liegt vor und wurde inhaltlich geprüft** (`quellenpruefer`).
+- `CITABLE` — als zitierfähig freigegeben. Nur `quellenpruefer` oder der Mensch dürfen das setzen; nur
+  `CITABLE`-Quellen dürfen im Text zitiert werden.
+- `VERWORFEN` — ungeeignet (Begründung in `decisions.md`).
 
 ## `claim-register.csv` (Ebene 2 — pro Behauptung)
 
@@ -29,9 +34,15 @@ zitiert werden.
 | `kapitel`    | Kapitelnummer/-datei |
 | `claim`      | die Behauptung in einem Satz |
 | `quelle_key` | belegende Quelle (`key` aus dem Quellen-Register) |
-| `beleg_typ`  | `direkt` (wörtl. Zitat) / `indirekt` (Paraphrase) / `daten` |
-| `seite`      | Seiten-/Abschnittsangabe der Belegstelle |
+| `beleg_typ`  | `direkt` (wörtl. Zitat) / `indirekt` (Paraphrase) / `daten` / `sekundaer` (zitiert nach einer anderen Quelle) |
+| `seite`      | Seiten-/Abschnittsangabe der Belegstelle (bezogen auf die `auflage` im Quellen-Register) |
 | `zitat_kurz` | kurzer Originalbeleg/Paraphrase-Stütze |
 | `status`     | `OFFEN` / `BELEGT` / `UNCERTAIN` |
 
-Ein Claim mit `UNCERTAIN` darf **nicht** in den finalen Text. `validate-citations.py` prüft das.
+- Ein Claim mit `UNCERTAIN` darf **nicht** in den finalen Text. `validate-citations.py` prüft das.
+- **Belege sind nie „write-once":** Wird die zugehörige Textstelle inhaltlich umformuliert, verschoben
+  oder gekürzt, fällt der Claim zurück auf `OFFEN` und wird neu geprüft (der `zitations-pruefer` läuft
+  nach jeder Überarbeitung erneut).
+- `sekundaer` heißt: Die Primärquelle liegt **nicht** als Datei vor; belegt wird „zitiert nach" der
+  tatsächlich vorliegenden Quelle. Eine nicht vorliegende Primärquelle wird nie als direkt gelesen
+  ausgegeben.

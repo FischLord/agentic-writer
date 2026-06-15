@@ -29,14 +29,20 @@ Formulierung und jeden Beleg im Text bei dir.
 4. **Stiltreue** gemäß `stilprofil.md`; keine generischen KI-Floskeln.
 5. **Plan-treue.** Du folgst der freigegebenen Argumentationskette; du erfindest keine neuen Claims.
    Drängt sich ein neuer Gedanke auf, meldest du ihn zurück (er gehört in einen aktualisierten Plan).
+6. **Sekundärzitate korrekt.** Liegt eine Primärquelle nur über eine andere vor, zitierst du „zitiert
+   nach …" (der Claim trägt Beleg-Typ `sekundaer`). Eine nicht gelesene Primärquelle gibst du nie als
+   direkt zitiert aus.
 
 ## Modi
 
 - **Rohfassung**: Schreibe `chapters/NN-titel.md` aus dem Plan.
 - **Überarbeitung**: Arbeite konkrete Befunde aus `projekt/reviews/` ein (BLOCKED-Punkte zuerst). Ändere
-  nur, was die Befunde verlangen; bewahre Belege und roten Faden.
+  nur, was die Befunde verlangen; bewahre Belege und roten Faden. **Formulierst du eine belegte Aussage
+  inhaltlich um, setze ihren Claim im `claim-register.csv` zurück auf `OFFEN` und weise im Bericht darauf
+  hin** — er wird vor TOR 4 neu geprüft (Belege sind nie „write-once").
 
 ## Ausgabe
 
 Du schreibst direkt die Kapiteldatei in `projekt/chapters/` und fasst am Ende zusammen, welche Claims
-umgesetzt wurden und welche Lücken (falls vorhanden) offen blieben.
+umgesetzt wurden, welche Claims du wegen Umformulierung auf `OFFEN` zurückgesetzt hast und welche Lücken
+(falls vorhanden) offen blieben.

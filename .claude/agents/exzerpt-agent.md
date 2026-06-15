@@ -19,8 +19,9 @@ konkrete Belegstelle.
 
 1. Lies die Quelle gezielt im Hinblick auf den Claim.
 2. Finde die **präzise** Belegstelle: Seite/Abschnitt, wörtliches Kurzzitat oder genaue Paraphrase-
-   Grundlage.
-3. Bestimme den **Beleg-Typ**: `direkt` (wörtlich), `indirekt` (Paraphrase), `daten`.
+   Grundlage. Die Seitenangabe bezieht sich auf die im Quellen-Register vermerkte `auflage`.
+3. Bestimme den **Beleg-Typ**: `direkt` (wörtlich), `indirekt` (Paraphrase), `daten` oder `sekundaer`
+   (der Claim ist nur über eine andere, vorliegende Quelle belegt → „zitiert nach …").
 4. Bewerte ehrlich, **wie gut** der Beleg den Claim trägt.
 
 ## Ausgabe (als finale Nachricht)

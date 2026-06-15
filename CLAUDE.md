@@ -43,6 +43,14 @@ steuern, zu schreiben und zu prüfen. Es ist gleichzeitig **die Maschine**, **di
   Nur der Agent `quellenpruefer` (oder der Mensch) darf eine Quelle auf `CITABLE` setzen.
 - Eine Behauptung im Text darf nur mit einem Beleg aus dem `claim-register.csv` versehen werden, dessen
   Quelle `CITABLE` ist und dessen Claim-Status **nicht** `UNCERTAIN` ist.
+- **Belege folgen dem Text.** Wird eine belegte Aussage inhaltlich umformuliert, verschoben oder
+  gekürzt, fällt ihr Claim zurück auf `OFFEN` und muss neu geprüft werden. Das Register ist nie
+  „write-once"; der `zitations-pruefer` läuft nach jeder inhaltlichen Überarbeitung erneut.
+- **Sekundärzitate kennzeichnen.** Liegt eine Primärquelle nur über eine andere Quelle vor, ist der
+  Beleg-Typ `sekundaer` („zitiert nach …"). Eine nicht vorliegende Primärquelle wird nie als direkt
+  gelesen zitiert.
+- **Seitenzahlen binden an die Ausgabe.** Seitenangaben gelten für die konkrete Auflage in `sources/`
+  (Spalte `auflage` im Register) — verschiedene Auflagen, verschiedene Seiten.
 - Zitierschlüssel im Text als `[@schluessel]` (Pandoc/CSL-Syntax). Jeder genutzte Schlüssel muss in
   `projekt/build/literatur.bib` **und** im Register stehen.
 - Vor dem finalen Build prüft `validate-citations.py` all dies beidseitig und blockiert bei Verstoß.

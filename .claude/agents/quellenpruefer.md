@@ -18,7 +18,8 @@ das.
 ## Prüfkriterien
 
 1. **Existenz**: Liegt die Datei wirklich in `sources/`? Ohne Datei nie `CITABLE`.
-2. **Identität**: Stimmen bibliografische Daten und Zitierschlüssel?
+2. **Identität**: Stimmen bibliografische Daten und Zitierschlüssel? Halte die **Auflage/Ausgabe** fest
+   (Spalte `auflage`) — die Seitenzahlen späterer Exzerpte hängen davon ab.
 3. **Wissenschaftlichkeit/Eignung**: Publikationstyp, Begutachtung, Seriosität, Aktualität,
    Primär-/Sekundärcharakter — passend zu `vorgaben.md`.
 4. **Belegbarkeit**: Sind Seitenzahlen/Fundstellen feststellbar (für spätere Exzerpte)?
