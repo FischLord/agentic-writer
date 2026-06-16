@@ -79,8 +79,17 @@ zurück; der Orchestrator (Hauptsession) schreibt ihn nach `projekt/reviews/`.
 | `authentizitaet`       | typische KI-Muster gegen `stilprofil.md`           | nein |
 | `final-qa`             | Abschlussprüfung der Abgabefähigkeit               | nein |
 
-Die Schreibregel wird zusätzlich **hart** durch den Hook `.claude/hooks/guard-writes.py` erzwungen
-(auch im `bypassPermissions`-Modus).
+**Durchsetzung der Schreibregel — zwei Linien, ehrlich eingeordnet:**
+1. **Primär (verlässlich): die `tools:`-Allowlist.** Alle Prüf-/Vorarbeitsagenten haben nur
+   `Read, Grep, Glob` — sie *können* `chapters/` technisch gar nicht schreiben. Nur `schreibagent` hat
+   `Write, Edit`. Das ist die tragende Garantie.
+2. **Sekundär (defense-in-depth): der Hook** `.claude/hooks/guard-writes.py` (PreToolUse, auch im
+   `bypassPermissions`-Modus). Er fängt zusätzlich ab, dass selbst der `schreibagent` `forschungsfrage.md`
+   / `gliederung.md` schreibt und dass `CITABLE` nur vom `quellenpruefer` gesetzt wird. **Hinweis:** Der
+   Hook unterscheidet Agenten über `agent_type`/`agent_id` im PreToolUse-Input; ob Claude Code diese
+   Felder unter Windows zuverlässig liefert, ist **empirisch in einer frischen Session zu verifizieren**
+   (Negativtest: ein read-only-Agent versucht einen `chapters/`-Edit → muss scheitern). Bis dahin trägt
+   Linie 1 die Sicherheit.
 
 ---
 
@@ -90,10 +99,12 @@ Die Schreibregel wird zusätzlich **hart** durch den Hook `.claude/hooks/guard-w
 |------------------|-------|
 | `/vorgaben`      | Hochschul-Leitfaden → `vorgaben.md` (Zitiersystem→CSL, Umfang→Budget, Form, Erklärung) |
 | `/stilprofil`    | `stilreferenzen/` → messbares `stilprofil.md` (zur Bestätigung durch den Menschen) |
-| `/scan-quellen`  | Durchgang 1: parallele `quellen-scanner` über neue PDFs → Register + Landkarte + Lücken |
+| `/scan-quellen`  | Durchgang 1: parallele `quellen-scanner` über neue PDFs → Register + Landkarte + Lücken → menschliche Sichtung |
+| `/pruefe-quellen`| Durchgang 1b: parallele `quellenpruefer` → CITABLE-/VERWORFEN-Empfehlung + `.bib` → menschliche Bestätigung |
 | `/kapitel`       | Kern-Orchestrierung eines Kapitels durch TOR 3 → Schreiben → Prüfung → TOR 4 |
 | `/preview`       | Pandoc → DOCX des aktuellen Stands (ohne harte Gates) |
-| `/build-final`   | `validate-citations.py` (Hard-Gate) → Pandoc → finales DOCX |
+| `/build-final`   | `validate-citations.py` (Workflow-Gate) → Pandoc → finales DOCX |
+| `/neue-arbeit`   | sichert `projekt/` und setzt es auf den leeren Vorlagen-Stand zurück (neue Arbeit) |
 
 ---
 
@@ -104,6 +115,7 @@ Setup: /vorgaben + /stilprofil + Stilproben ablegen
   → forschungsfrage   [TOR 1]
   → gliederung        [TOR 2]
   → Mensch legt PDFs ab → /scan-quellen  (Register, Landkarte, Suchaufträge → menschliche Sichtung)
+  → /pruefe-quellen  (quellenpruefer → CITABLE-Empfehlung + .bib → menschliche Bestätigung)
   → pro Kapitel: /kapitel
         argumentation → Claim-Evidence-Plan   [TOR 3]  ← wichtigstes Tor
         exzerpt-agents (parallel) → claim-register.csv

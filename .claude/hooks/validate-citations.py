@@ -8,17 +8,27 @@ stoppt den Build. Prüft beidseitig die Integrität der Belege:
      Quellen-Register mit Status CITABLE.
   2. Jeder verwendete Schlüssel steht in projekt/build/literatur.bib.
   3. Jeder Eintrag in literatur.bib hat eine Entsprechung im Register mit Status CITABLE.
-  4. Kein im Text verwendeter Schlüssel gehört zu einem Claim mit Status UNCERTAIN
-     (claim-register.csv).
-  5. Keine Platzhalter/TODOs im Text (TBD, TODO, FIXME, XXX, «…», unausgefüllte Marker).
+  4. Jeder im Text verwendete Schlüssel hat im claim-register.csv mindestens EINEN Claim mit
+     Status BELEGT (sonst wird unbelegt zitiert). Trägt der Schlüssel daneben noch OFFEN- oder
+     UNCERTAIN-Claims, gibt es eine WARNUNG (der zitations-pruefer muss prüfen, dass die zitierte
+     Aussage von einem BELEGT-Claim gedeckt ist — der Validator kann [@key] nicht der konkreten
+     claim_id zuordnen, solange im Text keine Claim-IDs stehen).
+  5. Keine Platzhalter/TODOs im Text (TBD, TODO, FIXME, XXX, [[…]]-Marker).
 
-Aufruf:  python3 .claude/hooks/validate-citations.py [PROJEKT_ROOT]
+Aufruf:  python .claude/hooks/validate-citations.py [PROJEKT_ROOT]
 """
 
 import csv
 import os
 import re
 import sys
+
+# Robuste Ausgabe auch auf cp1252-Konsolen (Windows) — sonst kann ein '✗' das Gate
+# mit UnicodeEncodeError aus dem falschen Grund abbrechen.
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+except Exception:
+    pass
 
 # Projekt-Root: Argument > CLAUDE_PROJECT_DIR > zwei Ebenen über diesem Skript.
 SCRIPT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -31,7 +41,9 @@ BIB = os.path.join(ROOT, "projekt", "build", "literatur.bib")
 
 CITE_RE = re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_][\w:.\-]*)")
 BIB_KEY_RE = re.compile(r"^\s*@\w+\s*\{\s*([^,\s]+)\s*,", re.MULTILINE)
-PLACEHOLDER_RE = re.compile(r"\bTBD\b|\bTODO\b|\bFIXME\b|\bXXX\b|«[^»]*»")
+# Reservierter Platzhalter-Marker des Systems: [[ … ]]. Die deutsche/Schweizer
+# Anführung « … » ist KEIN Platzhalter und darf in wörtlichen Zitaten stehen.
+PLACEHOLDER_RE = re.compile(r"\bTBD\b|\bTODO\b|\bFIXME\b|\bXXX\b|\[\[[^\]]*\]\]")
 
 errors: list[str] = []
 warnings: list[str] = []
@@ -105,19 +117,38 @@ def main() -> int:
                 f"(Status: '{status_by_key.get(key, 'fehlt')}')."
             )
 
-    # 4: kein verwendeter Schlüssel hängt an einem UNCERTAIN-Claim
-    uncertain_keys: dict[str, list[str]] = {}
+    # 4: Belege im claim-register zu jedem zitierten Schlüssel.
+    #    Granularität ist die Quelle (key), nicht der einzelne Claim — im Text steht keine
+    #    claim_id. Darum:
+    #      FEHLER : ein zitierter Schlüssel hat KEINEN BELEGT-Claim (unbelegt zitiert / Beleg
+    #               noch OFFEN oder UNCERTAIN).
+    #      WARNUNG: ein zitierter Schlüssel trägt zusätzlich noch OFFEN-/UNCERTAIN-Claims — der
+    #               zitations-pruefer muss inhaltlich prüfen, dass die Aussage von einem BELEGT-
+    #               Claim gedeckt ist (nicht von einem offenen/unsicheren).
+    belegt_keys: set[str] = set()
+    offen_by_key: dict[str, list[str]] = {}
     for r in claims:
-        if r.get("status", "").strip().upper() == "UNCERTAIN":
-            k = r.get("quelle_key", "").strip()
-            cid = r.get("claim_id", "").strip() or "?"
-            if k:
-                uncertain_keys.setdefault(k, []).append(cid)
+        k = r.get("quelle_key", "").strip()
+        st = r.get("status", "").strip().upper()
+        cid = r.get("claim_id", "").strip() or "?"
+        if not k:
+            continue
+        if st == "BELEGT":
+            belegt_keys.add(k)
+        elif st in ("OFFEN", "UNCERTAIN"):
+            offen_by_key.setdefault(k, []).append(f"{cid}:{st}")
     for key, files in sorted(cited.items()):
-        if key in uncertain_keys:
+        loc = ", ".join(files)
+        if key not in belegt_keys:
             errors.append(
-                f"Zitierschlüssel [@{key}] (in {', '.join(files)}) belegt Claim(s) mit Status "
-                f"UNCERTAIN: {', '.join(uncertain_keys[key])}. Erst klären oder entfernen."
+                f"Zitierschlüssel [@{key}] (in {loc}) hat im claim-register.csv keinen Claim mit "
+                f"Status BELEGT — unbelegt zitiert oder Beleg noch OFFEN/UNCERTAIN."
+            )
+        if key in offen_by_key:
+            warnings.append(
+                f"Zitierschlüssel [@{key}] (in {loc}) trägt noch ungeklärte Claims "
+                f"({', '.join(offen_by_key[key])}). Der zitations-pruefer muss prüfen, dass die "
+                f"zitierte Aussage von einem BELEGT-Claim gedeckt ist."
             )
 
     # Bericht

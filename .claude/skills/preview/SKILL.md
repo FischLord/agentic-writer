@@ -2,7 +2,7 @@
 name: preview
 description: Erzeugt mit Pandoc ein DOCX des aktuellen Standes der Kapitel — ohne harte Zitations-Gates —, damit der Nutzer ein echtes Dokument statt rohes Markdown liest. Prüft, ob Pandoc installiert ist, und meldet fehlende Komponenten freundlich.
 disable-model-invocation: true
-allowed-tools: Bash Read Glob
+allowed-tools: Bash, Read, Glob
 ---
 
 # /preview — Vorschau-DOCX des aktuellen Standes

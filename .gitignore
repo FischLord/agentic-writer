@@ -6,6 +6,9 @@ projekt/sources/**
 projekt/build/out/**
 !projekt/build/out/.gitkeep
 
+# Sicherungen vorheriger Arbeiten (von /neue-arbeit angelegt) — bleiben lokal
+projekt-archiv-*/
+
 # Python-/OS-Müll
 __pycache__/
 *.pyc

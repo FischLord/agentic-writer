@@ -31,6 +31,23 @@ aktualisierte Registerzeile mit `geprueft_von=quellenpruefer`. Wenn du selbst in
 darfst du `CITABLE` setzen; andernfalls gibt die Hauptsession deine Empfehlung frei. Verworfene Quellen
 gehören mit Begründung in `projekt/decisions.md` (durch den Menschen).
 
+**Für jede `CITABLE`-Empfehlung zusätzlich den passenden BibTeX-Eintrag liefern** (gleicher `key` wie im
+Register), damit die Hauptsession ihn nach `projekt/build/literatur.bib` übernehmen kann — sonst bricht
+`/build-final` später ab (jeder zitierte Schlüssel muss in der `.bib` stehen). Nutze die bibliografischen
+Daten, die du ohnehin geprüft hast; erfinde keine fehlenden Felder, sondern markiere sie als `TBD` für
+den Menschen. Beispiel:
+
+```bibtex
+@book{mueller2021,
+  author    = {Müller, Anna},
+  title     = {…},
+  year      = {2021},
+  edition   = {3. Aufl.},
+  publisher = {…},
+  address   = {…}
+}
+```
+
 ## Grenzen
 
 - Setze `CITABLE` nur bei tatsächlich vorhandener, geprüfter Datei. Im Zweifel `GEPRUEFT` lassen und

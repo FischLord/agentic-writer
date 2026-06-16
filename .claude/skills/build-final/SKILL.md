@@ -2,7 +2,7 @@
 name: build-final
 description: Erzeugt das finale DOCX. Ruft ZUERST validate-citations.py als hartes Gate auf; nur bei Erfolg baut Pandoc mit citeproc, CSL und reference.docx das Abgabedokument. Markiert in status.md die Einbahn-Übergabe an die manuelle Word-Formatierung.
 disable-model-invocation: true
-allowed-tools: Bash Read Glob Edit
+allowed-tools: Bash, Read, Glob, Edit
 ---
 
 # /build-final — Finales Dokument mit Zitations-Gate
@@ -15,11 +15,13 @@ Ziel: das abgabereife DOCX bauen — aber nur, wenn alle Belege sauber sind.
 2. **Hard-Gate: Zitationen prüfen.** Führe aus:
 
    ```bash
-   python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/validate-citations.py"
+   python "$CLAUDE_PROJECT_DIR/.claude/hooks/validate-citations.py"
    ```
 
    Exit-Code **≠ 0** → **Build sofort abbrechen.** Gib den Fehlerbericht unverändert an den Nutzer
-   weiter (nicht belegte `[@key]`, nicht `CITABLE`-Quellen, `UNCERTAIN`-Claims, Platzhalter). Erst nach
+   weiter (nicht belegte `[@key]`, nicht `CITABLE`-Quellen, Schlüssel ohne `BELEGT`-Claim, Platzhalter).
+   Beachte auch die **Warnungen** des Validators (zitierte Schlüssel mit noch `OFFEN`/`UNCERTAIN`-Claims)
+   und gib sie weiter — sie blockieren nicht, sind aber ein Auftrag an den `zitations-pruefer`. Erst nach
    Behebung erneut versuchen.
 3. **Komponenten prüfen.** `projekt/build/literatur.bib`, `projekt/build/stil.csl` und möglichst
    `projekt/build/reference.docx` müssen vorhanden sein. Fehlt CSL oder `.bib`, abbrechen und darauf
@@ -40,6 +42,10 @@ Ziel: das abgabereife DOCX bauen — aber nur, wenn alle Belege sauber sind.
 
 ## Regeln
 
-- Das Gate ist nicht umgehbar: Ohne `exit 0` von `validate-citations.py` kein Build.
+- **Reihenfolge ist Pflicht:** In diesem Ablauf wird ohne `exit 0` von `validate-citations.py` **nicht**
+  gebaut. Ehrlich dazu: Das ist eine **Workflow-Regel dieses Skills**, kein technisch unumgehbares Tor —
+  ein direkter `pandoc`-Aufruf außerhalb von `/build-final` würde das Gate überspringen. Wer eine harte,
+  nicht umgehbare Schranke will, ergänzt den in `docs/SPEC.md` §9 genannten optionalen PreToolUse-Hook
+  auf den finalen Pandoc-Befehl. Innerhalb von `/build-final` gilt: Gate zuerst, immer.
 - Feinformatierung (Verzeichnisse, Deckblatt, Layout) macht der Mensch in Word.
 - `final-qa` sollte vorher gelaufen sein; dieser Skill ersetzt die inhaltliche Abschlussprüfung nicht.

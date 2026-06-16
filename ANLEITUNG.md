@@ -102,8 +102,9 @@ Hier kannst du Fehler korrigieren (z. B. einen falsch erkannten Autor) oder eine
 bevor sie weiterverwendet wird. Schau kurz drüber; die Maschine liest die PDFs selbstständig und kann
 sich verlesen.
 
-*(Danach werden geeignete Quellen geprüft und als „zitierfähig" markiert — das System führt dich
-dort durch.)*
+Danach tippst du `/pruefe-quellen`: Das prüft die gesichteten Quellen auf wissenschaftliche Eignung
+und markiert sie — **nach deiner Bestätigung** — als „zitierfähig". Erst zitierfähige Quellen dürfen
+im Text verwendet werden.
 
 ### Schritt 4 — Kapitel schreiben  → **TOR 3** und **TOR 4**
 Pro Kapitel tippst du `/kapitel` und die Nummer, z. B. `/kapitel 2`. Dann passiert der Reihe nach:
@@ -137,9 +138,11 @@ Pro Kapitel tippst du `/kapitel` und die Nummer, z. B. `/kapitel 2`. Dann passie
 | `/vorgaben` | Liest den Hochschul-Leitfaden ein und merkt sich die Regeln (Zitierweise, Umfang, Form). |
 | `/stilprofil` | Lernt aus deinen alten Texten, wie *du* schreibst. |
 | `/scan-quellen` | Sichtet die PDFs, die du abgelegt hast, und zeigt Lücken. |
+| `/pruefe-quellen` | Prüft die gesichteten Quellen und macht sie (nach deiner Bestätigung) zitierfähig. |
 | `/kapitel 2` | Schreibt **ein** Kapitel — mit deinen Freigaben an TOR 3 und TOR 4. |
 | `/preview` | Macht aus dem aktuellen Stand ein Word-Dokument zum Anschauen. |
 | `/build-final` | Baut das endgültige Word-Dokument — aber nur, wenn alle Belege sauber sind. |
+| `/neue-arbeit` | Sichert die alte Arbeit und leert `projekt/` für eine neue. |
 
 Du musst dir das nicht merken. Frag im Zweifel einfach: „Welcher Befehl macht …?"
 
@@ -152,9 +155,12 @@ Du musst dir das nicht merken. Frag im Zweifel einfach: „Welcher Befehl macht 
 - **Dein Text ist geschützt.** Nur der Schreiber darf Kapitel ändern. Die Korrektoren dürfen *nur
   Hinweise geben*, nichts umschreiben. Das ist technisch abgesichert.
 - **Die Forschungsfrage und Gliederung** kann das System nicht eigenmächtig ändern — nur du.
-- **Das Schlusstor.** Vor dem fertigen Dokument prüft das System automatisch jede Fußnote. Stimmt
-  etwas nicht (unbelegte Aussage, ungeprüfte Quelle, vergessener Platzhalter), gibt es **kein**
-  fertiges Dokument, sondern eine klare Fehlerliste.
+- **Das Schlusstor.** Vor dem fertigen Dokument prüft das System **formal** jede Quellenangabe: Ist die
+  Quelle freigegeben (`CITABLE`), steht sie im Literaturverzeichnis, gibt es einen geprüften Beleg dazu,
+  ist kein Platzhalter übrig? Stimmt etwas nicht, gibt es **kein** fertiges Dokument, sondern eine klare
+  Fehlerliste. Wichtig und ehrlich: Diese Maschine prüft, dass die *vorhandenen* Angaben sauber sind —
+  ob wirklich **jede** belegpflichtige Aussage eine Quelle hat, prüfen der „Zitate-Korrektor"
+  (`zitations-pruefer`) und **du**. Verlass dich nicht allein auf den automatischen Schritt.
 
 ---
 
@@ -193,8 +199,10 @@ Das System ist Unterstützung, kein Ersatz. Bei dir bleiben:
 ## 9. Eine neue Arbeit später (z. B. eine Hausarbeit)
 
 Dieses System ist wiederverwendbar. Für eine neue Arbeit nutzt du **dieselbe Maschine**, nur mit
-leerem Inhalt. Der einfachste Weg: Bitte das System darum („Ich möchte eine neue Arbeit beginnen") —
-es räumt den `projekt/`-Ordner für dich auf. Danach startest du wieder bei Schritt 3 (`/vorgaben`)
+leerem Inhalt. Tippe `/neue-arbeit`: Das System **sichert** zuerst deine alte Arbeit (in einen
+Archivordner — es geht nichts verloren), fragt dich um Bestätigung und **leert** dann den
+`projekt/`-Ordner auf den Ausgangszustand. So wandert nichts aus der alten Arbeit (Stilprofil,
+Vorgaben, Quellen) versehentlich in die neue. Danach startest du wieder bei Schritt 1 (`/vorgaben`)
 mit dem Leitfaden der neuen Arbeit.
 
 ---

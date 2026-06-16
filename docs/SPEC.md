@@ -33,11 +33,17 @@ welche Behauptung mit welchem Beleg eingefügt hat — und Prüfagenten könnten
 überschreiben. Deshalb:
 
 - **Genau ein** Verfasser (`schreibagent`).
-- Prüf- und Vorarbeitsagenten sind technisch read-only (`tools: Read, Grep, Glob`).
+- Prüf- und Vorarbeitsagenten sind technisch read-only (`tools: Read, Grep, Glob`). **Das ist die
+  tragende Garantie:** ohne `Write`/`Edit` kann ein Prüfagent `chapters/` physisch nicht ändern —
+  unabhängig von jedem Hook.
 - Ihre Befunde sind **Vorschläge**; angewandt werden sie nur über den `schreibagent` oder den Menschen.
-- Der Hook ist die zweite Verteidigungslinie, falls ein Agent (oder ein Modellfehler) die Regel
-  ignoriert: Der PreToolUse-Hook erhält `agent_type`/`agent_id` und verweigert (`deny`) jeden Write
-  unter `chapters/`, der nicht vom `schreibagent` oder der Hauptsession (Mensch) kommt.
+- Der Hook ist die **zweite** Verteidigungslinie (defense-in-depth): Der PreToolUse-Hook liest
+  `agent_type`/`agent_id` und verweigert (`deny`) Writes unter `chapters/`, die nicht vom
+  `schreibagent`/Menschen kommen, sowie Writes des `schreibagent` auf `forschungsfrage.md`/
+  `gliederung.md`. **Einschränkung:** Ob Claude Code diese Felder im PreToolUse-Input unter Windows
+  zuverlässig befüllt, ist versionsabhängig und **vor Produktiveinsatz empirisch zu verifizieren**
+  (Negativtest). Solange das nicht bestätigt ist, ruht die Sicherheit auf der `tools:`-Allowlist, nicht
+  auf dem Hook.
 
 ## 4. Das zweistufige Zitationsgedächtnis
 
@@ -60,7 +66,11 @@ stammt — das ist zugleich die KI-Nutzungsdokumentation als Nebeneffekt.
 
 ## 6. Ausgabe-Pipeline
 
-Markdown ist das Arbeitsformat (diff-bar, agent-freundlich). Pandoc erzeugt mit `--citeproc`, der
+Markdown ist das Arbeitsformat (diff-bar, agent-freundlich). `/build-final` ruft als **ersten Schritt
+zwingend** `validate-citations.py`; nur bei `exit 0` baut Pandoc. Ehrlich eingeordnet ist das ein
+**Workflow-Gate** (die Reihenfolge im Skill), kein OS-Zwang — ein direkter `pandoc`-Aufruf außerhalb des
+Skills überginge es. Wer eine unumgehbare Schranke braucht, ergänzt den in §9 genannten PreToolUse-Hook
+auf den finalen Pandoc-Befehl. Pandoc erzeugt mit `--citeproc`, der
 gewählten CSL-Datei und einer `reference.docx` ein Word-Dokument. Danach endet die Automatisierung:
 Feinformatierung (Verzeichnisse, Layout, Deckblatt) macht der Mensch in Word. Diese **Einbahn-Übergabe**
 ist bewusst — zurück nach Markdown wird nicht synchronisiert.

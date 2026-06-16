@@ -39,7 +39,12 @@ CSV-Dateien tragen keine Kommentare — hier stehen die Spalten- und Statusbedeu
 | `zitat_kurz` | kurzer Originalbeleg/Paraphrase-Stütze |
 | `status`     | `OFFEN` / `BELEGT` / `UNCERTAIN` |
 
-- Ein Claim mit `UNCERTAIN` darf **nicht** in den finalen Text. `validate-citations.py` prüft das.
+- Ein Claim mit `UNCERTAIN` darf **nicht** in den finalen Text. `validate-citations.py` arbeitet auf
+  Quellen-Granularität (im Text steht keine `claim_id`): Ein zitierter Schlüssel **muss mindestens
+  einen `BELEGT`-Claim** haben (sonst Build-Fehler „unbelegt zitiert"); trägt er daneben noch `OFFEN`-
+  oder `UNCERTAIN`-Claims, gibt es eine **Warnung** mit Prüfauftrag an den `zitations-pruefer`. Die
+  inhaltliche Zuordnung „diese Textstelle ↔ dieser Claim" leistet der `zitations-pruefer`, nicht das
+  Skript.
 - **Belege sind nie „write-once":** Wird die zugehörige Textstelle inhaltlich umformuliert, verschoben
   oder gekürzt, fällt der Claim zurück auf `OFFEN` und wird neu geprüft (der `zitations-pruefer` läuft
   nach jeder Überarbeitung erneut).

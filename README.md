@@ -16,14 +16,15 @@ Die wissenschaftliche Verantwortung bleibt beim Menschen. Details siehe `CLAUDE.
 - `CLAUDE.md` — die Verfassung (Regeln, Tore, Roster, Zitations-Gesetz). Wird von Claude automatisch gelesen.
 - `docs/SPEC.md` — das Warum.
 - `.claude/agents/` — 14 Subagenten (ein Schreibagent, der Rest read-only).
-- `.claude/skills/` — die Bedienoberfläche: `/vorgaben`, `/stilprofil`, `/scan-quellen`, `/kapitel`, `/preview`, `/build-final`.
+- `.claude/skills/` — die Bedienoberfläche: `/vorgaben`, `/stilprofil`, `/scan-quellen`, `/pruefe-quellen`, `/kapitel`, `/preview`, `/build-final`, `/neue-arbeit`.
 - `.claude/hooks/` — `guard-writes.py` (erzwingt Schreibregeln) und `validate-citations.py` (Build-Gate).
 - `projekt/` — der Inhalt der **aktuellen** Arbeit. `status.md` zeigt jederzeit, wo es steht.
 
 ## Voraussetzungen
 
 - [Claude Code](https://code.claude.com/docs).
-- Python 3 (für die Hooks) — vorhanden.
+- Python 3 (für die Hooks) — **als `python` im PATH** (nicht nur `python3`; unter Windows ist `python3`
+  oft der Microsoft-Store-Stub, der die Hooks nicht ausführt). Test: `python --version`.
 - **Pandoc** (für `/preview` und `/build-final`) — separat installieren, z. B.
   `winget install --id JohnMacFarlane.Pandoc` (Windows) bzw. `brew install pandoc` / `apt install
   pandoc`. Die Skills melden freundlich, falls Pandoc fehlt.
@@ -36,26 +37,22 @@ Die wissenschaftliche Verantwortung bleibt beim Menschen. Details siehe `CLAUDE.
 2. Eigene frühere Texte in `projekt/stilreferenzen/` ablegen, dann `/stilprofil` → `projekt/stilprofil.md`.
 3. Forschungsfrage erarbeiten lassen → **TOR 1** freigeben.
 4. Gliederung erarbeiten lassen → **TOR 2** freigeben.
-5. Echte PDFs in `projekt/sources/` legen, dann `/scan-quellen`.
-6. Je Kapitel `/kapitel` ausführen (führt durch **TOR 3** und **TOR 4**).
-7. `/preview` für Zwischenstände, am Ende `/build-final` → DOCX in `projekt/build/out/`, dann manuell in Word feinformatieren.
+5. Echte PDFs in `projekt/sources/` legen, dann `/scan-quellen` (mit menschlicher Sichtung am Ende).
+6. `/pruefe-quellen` → gescannte Quellen prüfen, nach Bestätigung `CITABLE` setzen und `.bib` füllen.
+7. Je Kapitel `/kapitel` ausführen (führt durch **TOR 3** und **TOR 4**).
+8. `/preview` für Zwischenstände, am Ende `/build-final` → DOCX in `projekt/build/out/`, dann manuell in Word feinformatieren.
 
 ## Eine neue Arbeit beginnen
 
 Das Repo ist zugleich Vorlage. Für eine frische Arbeit die **Maschine behalten** und nur `projekt/`
-zurücksetzen:
+zurücksetzen — dafür gibt es den Skill **`/neue-arbeit`**: Er sichert den aktuellen Stand nach
+`projekt-archiv-<datum>/` (git-ignored), fragt vor dem Löschen nach und stellt die leeren
+Vorlagen-Stände wieder her (Register-Header, `.bib`-Template, `TBD`-Planungsdateien) und entfernt die
+personengebundenen Setup-Dateien (`vorgaben.md`, `stilprofil.md`), damit nichts aus der vorherigen
+Arbeit mitwandert.
 
-```bash
-# im geklonten Repo
-git rm -r --cached projekt            # optional: Inhalte aus Tracking nehmen
-rm -rf projekt/research/exzerpte/* projekt/chapters/* projekt/reviews/* \
-       projekt/sources/* projekt/build/out/* projekt/stilreferenzen/*
-# Register und Planungsdateien auf die Vorlagen-Stände zurücksetzen
-#   (leeren Inhalt der Templates wiederherstellen — siehe Git-History des ersten Commits)
-```
-
-Danach `/vorgaben` und `/stilprofil` für die neue Arbeit erneut ausführen. `sources/` und
-`build/out/` sind ohnehin in `.gitignore`.
+Danach `/vorgaben` und `/stilprofil` für die neue Arbeit erneut ausführen. `sources/`, `build/out/`
+und die Archivordner sind in `.gitignore`.
 
 ## Sicherheits-/Integritätsmechanik (kurz)
 
