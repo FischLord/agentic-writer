@@ -95,6 +95,13 @@ in deiner Bibliothek / in Datenbanken, lädst die **echten PDFs** herunter und l
 `projekt/sources/`. Dann tippst du `/scan-quellen`. Das System sichtet die PDFs, ordnet sie der
 Frage zu und sagt dir, **wo noch Literatur fehlt**. Du kannst jederzeit neue PDFs nachlegen und
 `/scan-quellen` erneut ausführen.
+
+**Wichtig:** Am Ende des Scans zeigt dir das System in einer kurzen Übersicht, was es zu jeder Datei
+erkannt hat (Autor, Jahr, Auflage, worum es geht, wie relevant) — und **fragt dich, ob das stimmt**.
+Hier kannst du Fehler korrigieren (z. B. einen falsch erkannten Autor) oder eine Quelle aussortieren,
+bevor sie weiterverwendet wird. Schau kurz drüber; die Maschine liest die PDFs selbstständig und kann
+sich verlesen.
+
 *(Danach werden geeignete Quellen geprüft und als „zitierfähig" markiert — das System führt dich
 dort durch.)*
 

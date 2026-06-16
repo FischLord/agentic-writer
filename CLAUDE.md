@@ -103,7 +103,7 @@ Die Schreibregel wird zusätzlich **hart** durch den Hook `.claude/hooks/guard-w
 Setup: /vorgaben + /stilprofil + Stilproben ablegen
   → forschungsfrage   [TOR 1]
   → gliederung        [TOR 2]
-  → Mensch legt PDFs ab → /scan-quellen  (Register, Landkarte, Suchaufträge)
+  → Mensch legt PDFs ab → /scan-quellen  (Register, Landkarte, Suchaufträge → menschliche Sichtung)
   → pro Kapitel: /kapitel
         argumentation → Claim-Evidence-Plan   [TOR 3]  ← wichtigstes Tor
         exzerpt-agents (parallel) → claim-register.csv
