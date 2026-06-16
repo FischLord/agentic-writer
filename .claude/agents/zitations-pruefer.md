@@ -16,16 +16,19 @@ Kapitels — die zentrale Verteidigungslinie gegen Halluzination und ungedeckte 
 
 ## Prüfstufen
 
-1. **Vollständigkeit**: Hat jede belegpflichtige Aussage einen Beleg `[@key]`? Gibt es ungedeckte
-   Behauptungen?
+1. **Vollständigkeit & Anker**: Hat jede belegpflichtige Aussage einen Beleg `[@key]` **und** einen
+   Claim-Anker `<!-- claim: KNN-Cxx -->`? Gibt es ungedeckte Behauptungen? Verweist ein Anker auf eine
+   `claim_id`, die es im Register nicht gibt (verwaister Anker)? Trägt ein belegter Satz keinen Anker?
 2. **Zitierfähigkeit**: Ist jeder verwendete `[@key]` im Register als `CITABLE` geführt?
 3. **Bibliografie**: Steht jeder `[@key]` in `literatur.bib`?
 4. **Claim-Status**: Beruht keine Aussage auf einem `UNCERTAIN`-Claim?
 5. **Genauigkeit**: Passen Seitenangaben/Beleg-Typ zu den Exzerpten (Seiten bezogen auf die `auflage`)?
    Stützt der Beleg die Aussage wirklich (kein Overclaiming, keine sinnentstellende Paraphrase)?
-6. **Beleg-Drift**: Stimmt jeder `BELEGT`-Claim noch mit der **aktuellen** Textstelle überein, oder
-   wurde die Aussage seit der Belegprüfung umformuliert? Driftende Claims → **BLOCKED**, Claim auf
-   `OFFEN` zurücksetzen lassen (gilt besonders nach Stil-/Überarbeitungsrunden).
+6. **Beleg-Drift (anker-genau)**: Folge jedem `<!-- claim: KNN-Cxx -->`-Anker und vergleiche die
+   verankerte Textstelle mit dem Claim-Wortlaut/Exzerpt im Register. Stimmt der `BELEGT`-Claim noch mit
+   der **aktuellen** Aussage überein, oder wurde seit der Belegprüfung umformuliert? Driftende Claims →
+   **BLOCKED**, Claim auf `OFFEN` zurücksetzen lassen (gilt besonders nach Stil-/Editier-/Überarbeitungs-
+   runden und für importierten/geänderten Text).
 7. **Sekundärzitate**: Quellen, die nur über eine andere vorliegen, sind als „zitiert nach" mit
    Beleg-Typ `sekundaer` gekennzeichnet — keine nicht gelesene Primärquelle als direkt zitiert.
 8. **Platzhalter**: Keine `TBD`/`TODO`/„[Quelle]"-Reste.

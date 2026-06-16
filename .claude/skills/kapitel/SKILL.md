@@ -34,7 +34,9 @@ oder Claim mit dem Menschen streichen.
 
 ### c) Rohfassung
 Starte den `schreibagent` mit Verweis auf den freigegebenen Plan, die `BELEGT`-Claims, die Exzerpte,
-`stilprofil.md` und `vorgaben.md`. Er schreibt `projekt/chapters/NN-titel.md` (nur er darf das).
+`stilprofil.md` und `vorgaben.md`. Er schreibt `projekt/chapters/NN-titel.md` (nur er darf das) — inkl.
+der Claim-Anker `<!-- claim: KNN-Cxx -->` nach jeder belegten Aussage (Grundlage für spätere
+`/ueberarbeiten`-Läufe und die punktgenaue Build-Prüfung).
 
 ### d) Prüfung (parallel)
 Starte in **einer** Nachricht `zitations-pruefer`, `roter-faden` und `kritischer-gutachter`. Schreibe

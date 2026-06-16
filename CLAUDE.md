@@ -46,6 +46,12 @@ steuern, zu schreiben und zu prüfen. Es ist gleichzeitig **die Maschine**, **di
 - **Belege folgen dem Text.** Wird eine belegte Aussage inhaltlich umformuliert, verschoben oder
   gekürzt, fällt ihr Claim zurück auf `OFFEN` und muss neu geprüft werden. Das Register ist nie
   „write-once"; der `zitations-pruefer` läuft nach jeder inhaltlichen Überarbeitung erneut.
+- **Claim-Anker im Text.** Jede belegte Aussage trägt direkt nach dem belegenden Satz/Absatz einen
+  unsichtbaren Anker `<!-- claim: KNN-Cxx -->` (mehrere: `<!-- claim: K03-C07, K03-C08 -->`). So weiß
+  das System bei jeder Bearbeitung **genau**, welcher Claim an welcher Textstelle hängt — beim Editieren
+  fällt gezielt nur der betroffene Claim auf `OFFEN`, nicht das ganze Kapitel. Die Anker sind
+  HTML-Kommentare und im DOCX-Export unsichtbar. Nur der `schreibagent` setzt/pflegt sie;
+  `validate-citations.py` nutzt sie für die punktgenaue Beleg-Zuordnung.
 - **Sekundärzitate kennzeichnen.** Liegt eine Primärquelle nur über eine andere Quelle vor, ist der
   Beleg-Typ `sekundaer` („zitiert nach …"). Eine nicht vorliegende Primärquelle wird nie als direkt
   gelesen zitiert.
@@ -102,6 +108,7 @@ zurück; der Orchestrator (Hauptsession) schreibt ihn nach `projekt/reviews/`.
 | `/scan-quellen`  | Durchgang 1: parallele `quellen-scanner` über neue PDFs → Register + Landkarte + Lücken → menschliche Sichtung |
 | `/pruefe-quellen`| Durchgang 1b: parallele `quellenpruefer` → CITABLE-/VERWORFEN-Empfehlung + `.bib` → menschliche Bestätigung |
 | `/kapitel`       | Kern-Orchestrierung eines Kapitels durch TOR 3 → Schreiben → Prüfung → TOR 4 |
+| `/ueberarbeiten` | bestehendes Kapitel sicher editieren: Anker-genau, betroffene Claims → `OFFEN`, TOR 4 zurückstufen, neu prüfen |
 | `/preview`       | Pandoc → DOCX des aktuellen Stands (ohne harte Gates) |
 | `/build-final`   | `validate-citations.py` (Workflow-Gate) → Pandoc → finales DOCX |
 | `/neue-arbeit`   | sichert `projekt/` und setzt es auf den leeren Vorlagen-Stand zurück (neue Arbeit) |
@@ -124,6 +131,7 @@ Setup: /vorgaben + /stilprofil + Stilproben ablegen
             BLOCKED → zurück zum schreibagent
         stil-agent + authentizitaet → Vorschläge anwenden
                                        [TOR 4] → status.md
+  → bestehendes Kapitel ändern? → /ueberarbeiten (Anker-genau, betroffene Claims → OFFEN, TOR 4 neu)
   → Einleitung/Fazit zuletzt → final-qa → /build-final → manuelle Word-Formatierung
 ```
 

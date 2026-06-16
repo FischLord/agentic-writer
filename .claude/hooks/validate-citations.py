@@ -14,6 +14,9 @@ stoppt den Build. Prüft beidseitig die Integrität der Belege:
      Aussage von einem BELEGT-Claim gedeckt ist — der Validator kann [@key] nicht der konkreten
      claim_id zuordnen, solange im Text keine Claim-IDs stehen).
   5. Keine Platzhalter/TODOs im Text (TBD, TODO, FIXME, XXX, [[…]]-Marker).
+  6. Jeder Claim-Anker <!-- claim: KNN-Cxx --> verweist auf einen existierenden Claim mit Status
+     BELEGT. Verwaiste Anker (claim_id fehlt im Register) und angekerte Claims mit OFFEN/UNCERTAIN
+     blockieren den Build (punktgenaue Beleg-Zuordnung).
 
 Aufruf:  python .claude/hooks/validate-citations.py [PROJEKT_ROOT]
 """
@@ -44,9 +47,13 @@ BIB_KEY_RE = re.compile(r"^\s*@\w+\s*\{\s*([^,\s]+)\s*,", re.MULTILINE)
 # Reservierter Platzhalter-Marker des Systems: [[ … ]]. Die deutsche/Schweizer
 # Anführung « … » ist KEIN Platzhalter und darf in wörtlichen Zitaten stehen.
 PLACEHOLDER_RE = re.compile(r"\bTBD\b|\bTODO\b|\bFIXME\b|\bXXX\b|\[\[[^\]]*\]\]")
+# Claim-Anker: <!-- claim: K03-C07 --> oder <!-- claim: K03-C07, K03-C08 -->
+MARKER_RE = re.compile(r"<!--\s*claim:\s*([^>]*?)\s*-->")
+CLAIM_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 errors: list[str] = []
 warnings: list[str] = []
+marked_claims: dict[str, list[str]] = {}  # claim_id -> Kapiteldateien mit Anker
 
 
 def read_csv_rows(path: str) -> list[dict]:
@@ -73,6 +80,11 @@ def collect_citations() -> dict[str, list[str]]:
             found.setdefault(key, [])
             if name not in found[key]:
                 found[key].append(name)
+        for marker in MARKER_RE.findall(text):
+            for cid in CLAIM_ID_RE.findall(marker):
+                marked_claims.setdefault(cid, [])
+                if name not in marked_claims[cid]:
+                    marked_claims[cid].append(name)
         for m in PLACEHOLDER_RE.finditer(text):
             errors.append(f"Platzhalter/TODO im Text: '{m.group(0)}' in chapters/{name}")
     return found
@@ -151,11 +163,28 @@ def main() -> int:
                 f"zitierte Aussage von einem BELEGT-Claim gedeckt ist."
             )
 
+    # 6: Claim-Anker im Text — punktgenaue Beleg-Zuordnung.
+    status_by_claim = {r.get("claim_id", "").strip(): r.get("status", "").strip().upper()
+                       for r in claims if r.get("claim_id", "").strip()}
+    for cid, files in sorted(marked_claims.items()):
+        loc = ", ".join(files)
+        if cid not in status_by_claim:
+            errors.append(
+                f"Verwaister Claim-Anker <!-- claim: {cid} --> (in {loc}): keine solche claim_id im "
+                f"claim-register.csv."
+            )
+        elif status_by_claim[cid] != "BELEGT":
+            errors.append(
+                f"Claim-Anker <!-- claim: {cid} --> (in {loc}) hängt an einem Claim mit Status "
+                f"'{status_by_claim[cid] or 'leer'}', nicht 'BELEGT'. Erst belegen/klären."
+            )
+
     # Bericht
     print("== validate-citations.py ==")
     print(f"Projekt-Root : {ROOT}")
-    print(f"Kapitel zitiert {len(cited)} Schlüssel | Register: {len(status_by_key)} "
-          f"({len(citable)} CITABLE) | literatur.bib: {len(bib_keys)} Einträge")
+    print(f"Kapitel zitiert {len(cited)} Schlüssel | Anker: {len(marked_claims)} Claims | "
+          f"Register: {len(status_by_key)} ({len(citable)} CITABLE) | "
+          f"literatur.bib: {len(bib_keys)} Einträge")
     if warnings:
         print("\nHinweise:")
         for w in warnings:

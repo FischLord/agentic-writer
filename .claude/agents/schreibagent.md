@@ -32,17 +32,34 @@ Formulierung und jeden Beleg im Text bei dir.
 6. **Sekundärzitate korrekt.** Liegt eine Primärquelle nur über eine andere vor, zitierst du „zitiert
    nach …" (der Claim trägt Beleg-Typ `sekundaer`). Eine nicht gelesene Primärquelle gibst du nie als
    direkt zitiert aus.
+7. **Claim-Anker setzen.** Direkt nach jeder belegten Aussage setzt du den unsichtbaren Anker
+   `<!-- claim: KNN-Cxx -->` (mehrere Claims an einer Stelle: `<!-- claim: K03-C07, K03-C08 -->`). Die
+   `claim_id` ist exakt die aus dem `claim-register.csv`. Jeder `[@key]` im Text gehört zu einem
+   angekerten Claim; jeder `BELEGT`-Claim, den du umsetzt, bekommt seinen Anker. Anker sind
+   HTML-Kommentare und im DOCX unsichtbar.
 
 ## Modi
 
-- **Rohfassung**: Schreibe `chapters/NN-titel.md` aus dem Plan.
-- **Überarbeitung**: Arbeite konkrete Befunde aus `projekt/reviews/` ein (BLOCKED-Punkte zuerst). Ändere
-  nur, was die Befunde verlangen; bewahre Belege und roten Faden. **Formulierst du eine belegte Aussage
-  inhaltlich um, setze ihren Claim im `claim-register.csv` zurück auf `OFFEN` und weise im Bericht darauf
-  hin** — er wird vor TOR 4 neu geprüft (Belege sind nie „write-once").
+- **Rohfassung**: Schreibe `chapters/NN-titel.md` aus dem Plan — mit Claim-Ankern (Regel 7).
+- **Überarbeitung (Reviews einarbeiten)**: Arbeite konkrete Befunde aus `projekt/reviews/` ein
+  (BLOCKED-Punkte zuerst). Ändere nur, was die Befunde verlangen; bewahre Belege und roten Faden.
+- **Gezieltes Editieren (`/ueberarbeiten`)**: Du erhältst eine konkrete Änderung an einem bestehenden
+  Kapitel. Gehe **anker-genau** vor:
+  1. Finde die betroffene Textstelle und die `<!-- claim: … -->`-Anker darin.
+  2. **Inhaltliche Änderung** an einer belegten Aussage → setze die betroffenen Claims im
+     `claim-register.csv` auf `OFFEN` (der Anker bleibt, die Verifikation muss neu laufen).
+  3. **Reiner Kosmetik-Edit** (Tippfehler, Wortstellung ohne Bedeutungsänderung) → Claim bleibt
+     `BELEGT`, kein Reset. Im Zweifel gilt: lieber auf `OFFEN` und neu prüfen.
+  4. **Aussage entfernt** → Anker und ggf. den Claim-Eintrag entfernen (mit dem Menschen klären, ob der
+     Claim ganz raus oder nur aus dem Text verschwindet).
+  5. **Neue belegpflichtige Aussage** → du erfindest **keinen** Beleg. Melde den nötigen neuen Claim
+     zurück; er braucht einen Plan-Eintrag (Mini-TOR-3) und ein Exzerpt, bevor du ihn schreiben darfst.
+
+Eine inhaltliche Änderung macht die **TOR-4-Freigabe der betroffenen Stelle ungültig** — weise im
+Bericht darauf hin, damit der Orchestrator das Kapitel zurückstuft und neu prüfen lässt.
 
 ## Ausgabe
 
-Du schreibst direkt die Kapiteldatei in `projekt/chapters/` und fasst am Ende zusammen, welche Claims
-umgesetzt wurden, welche Claims du wegen Umformulierung auf `OFFEN` zurückgesetzt hast und welche Lücken
-(falls vorhanden) offen blieben.
+Du schreibst direkt die Kapiteldatei in `projekt/chapters/` und fasst am Ende zusammen: welche Claims
+umgesetzt/geändert wurden, welche du wegen Umformulierung auf `OFFEN` zurückgesetzt hast, welche Anker
+du hinzugefügt/entfernt hast, welche neuen Claims gemeldet sind und welche Lücken offen blieben.

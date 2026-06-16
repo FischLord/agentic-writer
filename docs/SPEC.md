@@ -56,6 +56,22 @@ welche Behauptung mit welchem Beleg eingefügt hat — und Prüfagenten könnten
 Beide Register sind versioniert (Git). Damit ist jederzeit reproduzierbar, **woher** jede Aussage
 stammt — das ist zugleich die KI-Nutzungsdokumentation als Nebeneffekt.
 
+**Claim-Anker (Brücke zwischen Text und Beleg).** Im Kapiteltext steht nach jeder belegten Aussage ein
+unsichtbarer Anker `<!-- claim: KNN-Cxx -->`. Er löst ein sonst hartnäckiges Problem: Ohne ihn kann ein
+Werkzeug ein `[@key]` im Fließtext nicht der konkreten Behauptung im Register zuordnen (ein `[@key]`
+ohne Claim-ID ist mehrdeutig, sobald eine Quelle mehrere Aussagen stützt). Der Anker macht die Zuordnung
+**punktgenau** — und damit erst das **verlässliche Editieren** möglich: Ändert sich ein Absatz, weiß das
+System exakt, welcher Claim betroffen ist, setzt nur diesen auf `OFFEN` und prüft gezielt nach, statt
+das ganze Kapitel pauschal neu zu prüfen oder Drift zu übersehen. `validate-citations.py` nutzt die
+Anker als hartes Kriterium (jeder Anker → existierender `BELEGT`-Claim). Anker sind HTML-Kommentare und
+im DOCX unsichtbar.
+
+**Editieren statt Neuschreiben.** Reale Arbeiten entstehen iterativ; man geht zu fertigen Kapiteln
+zurück. `/ueberarbeiten` macht das sicher: Es klassifiziert die Änderungstiefe (Kosmetik / inhaltlich /
+neue Aussage), stuft bei inhaltlicher Änderung die **TOR-4-Freigabe der Stelle zurück** (eine geänderte
+Aussage ist nicht mehr „freigegeben"), lässt nur den `schreibagent` anker-genau ändern und prüft die
+betroffenen Stellen neu. So bleibt die Beleg-Integrität auch nach Überarbeitungen erhalten.
+
 ## 5. Zwei Durchgänge über die Quellen
 
 - **Durchgang 1 (breit, `quellen-scanner`):** Was ist das für eine Quelle, was deckt sie ab? → Mapping

@@ -51,3 +51,21 @@ CSV-Dateien tragen keine Kommentare — hier stehen die Spalten- und Statusbedeu
 - `sekundaer` heißt: Die Primärquelle liegt **nicht** als Datei vor; belegt wird „zitiert nach" der
   tatsächlich vorliegenden Quelle. Eine nicht vorliegende Primärquelle wird nie als direkt gelesen
   ausgegeben.
+
+## Claim-Anker im Kapiteltext
+
+Im Kapitel-Markdown steht direkt nach jeder belegten Aussage ein unsichtbarer Anker, der die
+Textstelle mit ihrem Claim verbindet:
+
+```markdown
+Die Maßnahme senkt die Quote deutlich [@mueller2021, S. 12].
+<!-- claim: K03-C07 -->
+```
+
+- Mehrere Claims an einer Stelle: `<!-- claim: K03-C07, K03-C08 -->`.
+- Es ist ein **HTML-Kommentar** → im DOCX-Export unsichtbar, stört das Lesen nicht.
+- **Nur der `schreibagent`** setzt und pflegt die Anker. Beim Editieren erkennt das System am Anker,
+  welcher Claim betroffen ist, setzt ihn auf `OFFEN` und prüft gezielt nur diesen neu.
+- `validate-citations.py` liest die Anker: Jeder angekerte `claim_id` muss im Register existieren und
+  Status `BELEGT` haben (sonst Build-Fehler), und ein verwaister Anker (claim_id nicht im Register)
+  wird gemeldet.

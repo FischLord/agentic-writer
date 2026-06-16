@@ -16,7 +16,7 @@ Die wissenschaftliche Verantwortung bleibt beim Menschen. Details siehe `CLAUDE.
 - `CLAUDE.md` — die Verfassung (Regeln, Tore, Roster, Zitations-Gesetz). Wird von Claude automatisch gelesen.
 - `docs/SPEC.md` — das Warum.
 - `.claude/agents/` — 14 Subagenten (ein Schreibagent, der Rest read-only).
-- `.claude/skills/` — die Bedienoberfläche: `/vorgaben`, `/stilprofil`, `/scan-quellen`, `/pruefe-quellen`, `/kapitel`, `/preview`, `/build-final`, `/neue-arbeit`.
+- `.claude/skills/` — die Bedienoberfläche: `/vorgaben`, `/stilprofil`, `/scan-quellen`, `/pruefe-quellen`, `/kapitel`, `/ueberarbeiten`, `/preview`, `/build-final`, `/neue-arbeit`.
 - `.claude/hooks/` — `guard-writes.py` (erzwingt Schreibregeln) und `validate-citations.py` (Build-Gate).
 - `projekt/` — der Inhalt der **aktuellen** Arbeit. `status.md` zeigt jederzeit, wo es steht.
 
@@ -40,7 +40,8 @@ Die wissenschaftliche Verantwortung bleibt beim Menschen. Details siehe `CLAUDE.
 5. Echte PDFs in `projekt/sources/` legen, dann `/scan-quellen` (mit menschlicher Sichtung am Ende).
 6. `/pruefe-quellen` → gescannte Quellen prüfen, nach Bestätigung `CITABLE` setzen und `.bib` füllen.
 7. Je Kapitel `/kapitel` ausführen (führt durch **TOR 3** und **TOR 4**).
-8. `/preview` für Zwischenstände, am Ende `/build-final` → DOCX in `projekt/build/out/`, dann manuell in Word feinformatieren.
+8. Ein fertiges Kapitel ändern? `/ueberarbeiten <nr> "<was>"` — ändert anker-genau, setzt betroffene Belege auf `OFFEN`, stuft TOR 4 zurück und prüft neu.
+9. `/preview` für Zwischenstände, am Ende `/build-final` → DOCX in `projekt/build/out/`, dann manuell in Word feinformatieren.
 
 ## Eine neue Arbeit beginnen
 

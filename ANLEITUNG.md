@@ -118,6 +118,14 @@ Pro Kapitel tippst du `/kapitel` und die Nummer, z. B. `/kapitel 2`. Dann passie
    Findet sich etwas, bessert der Schreiber nach. Das wiederholt sich, bis alles sauber ist.
 5. Du liest das fertige Kapitel und gibst es frei — **TOR 4**.
 
+**Ein schon geschriebenes Kapitel später ändern?** Tippe `/ueberarbeiten 3 "..."` (Kapitelnummer +
+was du ändern willst). Wichtig zu verstehen: Wenn du eine belegte Aussage inhaltlich änderst, ist der
+alte Beleg vielleicht nicht mehr passend. Das System merkt sich (über unsichtbare Markierungen im
+Text) **genau, welcher Beleg an welchem Satz hängt**, setzt nur den betroffenen Beleg auf „neu prüfen",
+nimmt die Kapitelfreigabe für die geänderte Stelle zurück und prüft gezielt nach. So bleibt deine
+Arbeit auch nach Änderungen lückenlos belegt — du kannst also bedenkenlos überarbeiten. Reine
+Tippfehler-Korrekturen lösen das natürlich nicht aus.
+
 ### Schritt 5 — Ansehen und abgeben
 - **Jederzeit** kannst du `/preview` tippen: Das erzeugt aus dem aktuellen Stand ein **Word-Dokument
   zum Anschauen** (in `projekt/build/out/`). So liest du ein echtes Dokument statt Rohtext.
@@ -140,6 +148,7 @@ Pro Kapitel tippst du `/kapitel` und die Nummer, z. B. `/kapitel 2`. Dann passie
 | `/scan-quellen` | Sichtet die PDFs, die du abgelegt hast, und zeigt Lücken. |
 | `/pruefe-quellen` | Prüft die gesichteten Quellen und macht sie (nach deiner Bestätigung) zitierfähig. |
 | `/kapitel 2` | Schreibt **ein** Kapitel — mit deinen Freigaben an TOR 3 und TOR 4. |
+| `/ueberarbeiten 3 "..."` | Ändert ein bestehendes Kapitel sicher — passt die Belege automatisch an und prüft neu. |
 | `/preview` | Macht aus dem aktuellen Stand ein Word-Dokument zum Anschauen. |
 | `/build-final` | Baut das endgültige Word-Dokument — aber nur, wenn alle Belege sauber sind. |
 | `/neue-arbeit` | Sichert die alte Arbeit und leert `projekt/` für eine neue. |
