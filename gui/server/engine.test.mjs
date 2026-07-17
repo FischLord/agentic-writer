@@ -167,27 +167,28 @@ test('Wiederaufnahme nach Serverneustart: neue Engine, leerer Pruefer-Cache, Fre
   assert.equal((await runs.findRun(run.id)).zustand, 'FERTIG')
 })
 
-test('freigegebeneTore: Freigabe wird persistiert, Ablehnung nicht', async () => {
-  // Nutzt den echten torEntscheidung-Pfad: nach Freigabe muss das Tor in freigegebeneTore stehen,
-  // nach Ablehnung nicht (damit dasselbe Tor erneut anhalten kann).
+test('freigegebeneTore: Freigabe wird persistiert', async () => {
   const engine = new Engine(fakeQuery(() => [initMsg(), textMsg('x'), resultMsg(false)]))
-  sammle(engine)
+  const ev = sammle(engine)
   const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K', kapitel: 1 })
-  // Kuenstlich an TOR 3 anhalten
   await runs.haltAnTor(run.id, { tor: 3, frage: 'f' })
   engine.torPruefer.set(run.id, async () => null) // nach dem Turn nicht erneut anhalten
-  // torEntscheidung awaitet markiereTorFrei, bevor der Turn startet -> danach ist es persistiert.
   await engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' })
+  // markiereTorFrei ist vor _laufeTurn awaited -> sofort persistiert.
   assert.deepEqual((await runs.findRun(run.id)).freigegebeneTore, [3])
+  // Auf sauberes Lauf-Ende warten, damit der Hintergrund-Turn nicht in den naechsten Test laeuft.
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+})
 
-  // Zweiter Lauf, Ablehnung -> Tor NICHT in freigegebeneTore
-  const engine2 = new Engine(fakeQuery(() => [initMsg(), textMsg('x'), resultMsg(false)]))
-  sammle(engine2)
-  const run2 = await runs.erstelleRun({ art: 'kapitel', titel: 'K2', kapitel: 2 })
-  await runs.haltAnTor(run2.id, { tor: 3, frage: 'f' })
-  engine2.torPruefer.set(run2.id, async () => null)
-  await engine2.torEntscheidung(run2.id, { freigegeben: false, kommentar: 'aendern' })
-  assert.deepEqual((await runs.findRun(run2.id)).freigegebeneTore, [])
+test('freigegebeneTore: Ablehnung persistiert NICHTS (Tor triggert wieder)', async () => {
+  const engine = new Engine(fakeQuery(() => [initMsg(), textMsg('x'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K2', kapitel: 2 })
+  await runs.haltAnTor(run.id, { tor: 3, frage: 'f' })
+  engine.torPruefer.set(run.id, async () => null)
+  await engine.torEntscheidung(run.id, { freigegeben: false, kommentar: 'aendern' })
+  assert.deepEqual((await runs.findRun(run.id)).freigegebeneTore, [])
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
 })
 
 test('tor-pruefer: kapitelPruefer haelt an TOR 3 an, nach Freigabe nicht mehr', async () => {
