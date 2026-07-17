@@ -140,6 +140,15 @@ test('laufender Zustand: Puls-Status, keine Tor-Box', () => {
   assert.match(dom.getElementById('buehne-status').textContent, /arbeitet/)
 })
 
+test('gescheiterter Lauf wird sichtbar (nicht spurlos verschwunden)', () => {
+  const p = leererProjekt()
+  const runs = [{ id: 'run_f', art: 'kapitel', titel: 'Kapitel 3', kapitel: 3, zustand: 'FEHLER', fehler: 'Der Server wurde beendet, waehrend dieser Lauf arbeitete.', tor: null }]
+  speise({ projekt: p, runs })
+  // Kein aktiver Lauf, aber der Fehler muss in der Buehne erscheinen
+  assert.match(dom.getElementById('buehne-titel').textContent, /Kapitel 3/)
+  assert.match(dom.getElementById('verlauf').textContent, /nicht abgeschlossen|beendet/)
+})
+
 test('unlesbares status.md: Phase "unklar" statt geraten', () => {
   const p = leererProjekt()
   p.status.phase = null

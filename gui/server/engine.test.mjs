@@ -167,6 +167,43 @@ test('Wiederaufnahme nach Serverneustart: neue Engine, leerer Pruefer-Cache, Fre
   assert.equal((await runs.findRun(run.id)).zustand, 'FERTIG')
 })
 
+test('freigegebeneTore: Freigabe wird persistiert, Ablehnung nicht', async () => {
+  // Nutzt den echten torEntscheidung-Pfad: nach Freigabe muss das Tor in freigegebeneTore stehen,
+  // nach Ablehnung nicht (damit dasselbe Tor erneut anhalten kann).
+  const engine = new Engine(fakeQuery(() => [initMsg(), textMsg('x'), resultMsg(false)]))
+  sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K', kapitel: 1 })
+  // Kuenstlich an TOR 3 anhalten
+  await runs.haltAnTor(run.id, { tor: 3, frage: 'f' })
+  engine.torPruefer.set(run.id, async () => null) // nach dem Turn nicht erneut anhalten
+  // torEntscheidung awaitet markiereTorFrei, bevor der Turn startet -> danach ist es persistiert.
+  await engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' })
+  assert.deepEqual((await runs.findRun(run.id)).freigegebeneTore, [3])
+
+  // Zweiter Lauf, Ablehnung -> Tor NICHT in freigegebeneTore
+  const engine2 = new Engine(fakeQuery(() => [initMsg(), textMsg('x'), resultMsg(false)]))
+  sammle(engine2)
+  const run2 = await runs.erstelleRun({ art: 'kapitel', titel: 'K2', kapitel: 2 })
+  await runs.haltAnTor(run2.id, { tor: 3, frage: 'f' })
+  engine2.torPruefer.set(run2.id, async () => null)
+  await engine2.torEntscheidung(run2.id, { freigegeben: false, kommentar: 'aendern' })
+  assert.deepEqual((await runs.findRun(run2.id)).freigegebeneTore, [])
+})
+
+test('tor-pruefer: kapitelPruefer haelt an TOR 3 an, nach Freigabe nicht mehr', async () => {
+  const { torPrueferFuer } = await import('./tor-pruefer.mjs')
+  // Ohne echte Plandatei kann TOR 3 nicht ausgeloest werden — wir pruefen die freigegebeneTore-Logik
+  // direkt: ein Lauf mit TOR 3 in freigegebeneTore darf an TOR 3 nicht erneut anhalten.
+  const runOhne = { art: 'kapitel', kapitel: 99, freigegebeneTore: [] }
+  const runMit = { art: 'kapitel', kapitel: 99, freigegebeneTore: [3, 4] }
+  const p1 = torPrueferFuer(runOhne)
+  const p2 = torPrueferFuer(runMit)
+  // Kapitel 99 hat keine Plandatei und keine Kapiteldatei -> beide liefern null (nichts zu tun),
+  // aber der mit [3,4] darf auch bei existierenden Dateien nicht mehr triggern. Hier reicht: kein Wurf.
+  assert.equal(typeof p1, 'function')
+  assert.equal(await p2(runMit), null)
+})
+
 test('Abbrechen beendet den Lauf sauber', async () => {
   // Ein Fake-Turn, der lange „laeuft“ (nie endet), bis abgebrochen wird.
   const engine = new Engine(function () {

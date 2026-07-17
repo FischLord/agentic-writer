@@ -85,6 +85,10 @@ export async function erstelleRun({ art, titel, kapitel = null }) {
     sessionId: null,
     tor: null, // z.B. 3 wenn WARTET_AUF_TOR
     torFrage: null, // was der Mensch entscheiden soll (Klartext)
+    // Welche Tore hat der Mensch schon FREIGEGEBEN. Persistiert, damit der Tor-Pruefer nach einem
+    // Serverneustart rekonstruierbar ist und eine Ablehnung dasselbe Tor erneut anhalten laesst
+    // (ein abgelehntes Tor steht NICHT hier drin und triggert darum wieder).
+    freigegebeneTore: [],
     erstellt: new Date().toISOString(),
     aktualisiert: new Date().toISOString(),
     fehler: null,
@@ -114,6 +118,18 @@ export async function setSession(id, sessionId) {
  */
 export async function haltAnTor(id, { tor, frage }) {
   return updateRun(id, { zustand: ZUSTAND.WARTET_AUF_TOR, tor, torFrage: frage })
+}
+
+/** Ein Tor als vom Menschen freigegeben vermerken (persistiert). */
+export async function markiereTorFrei(id, tor) {
+  await load()
+  const run = cache.runs.find((r) => r.id === id)
+  if (!run) return null
+  if (!Array.isArray(run.freigegebeneTore)) run.freigegebeneTore = []
+  if (!run.freigegebeneTore.includes(tor)) run.freigegebeneTore.push(tor)
+  run.aktualisiert = new Date().toISOString()
+  await persist()
+  return run
 }
 
 export async function beenden(id, zustand, fehler = null) {

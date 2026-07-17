@@ -21,6 +21,7 @@ import { query as echtesQuery } from '@anthropic-ai/claude-agent-sdk'
 import { SDK_BASE_OPTIONS } from './config.mjs'
 import { uebersetze } from './stream.mjs'
 import * as runs from './runs.mjs'
+import { torPrueferFuer } from './tor-pruefer.mjs'
 
 export class Engine extends EventEmitter {
   /**
@@ -52,6 +53,11 @@ export class Engine extends EventEmitter {
     return run
   }
 
+  /** Stellt sicher, dass fuer den Lauf ein Tor-Pruefer im Speicher liegt (Rekonstruktion nach Neustart). */
+  _sichereTorPruefer(run) {
+    if (!this.torPruefer.has(run.id)) this.torPruefer.set(run.id, torPrueferFuer(run))
+  }
+
   /** Der Mensch hat an einem Tor entschieden. */
   async torEntscheidung(runId, { freigegeben, kommentar }) {
     const run = await runs.findRun(runId)
@@ -60,10 +66,14 @@ export class Engine extends EventEmitter {
     // WICHTIG: run.tor lesen, BEVOR wir es beim Statuswechsel nullen.
     const tor = run.tor
     const prompt = freigegeben ? freigabeText(tor, kommentar) : ablehnungsText(tor, kommentar)
-    if (!this.torPruefer.has(runId)) this.torPruefer.set(runId, weiterPruefer())
+    this._sichereTorPruefer(run)
+    // Freigabe persistieren, BEVOR der naechste Turn laeuft: der Tor-Pruefer liest freigegebeneTore
+    // und darf dasselbe Tor dann nicht erneut anhalten. Ablehnung vermerkt NICHTS -> Tor triggert wieder.
+    if (freigegeben && tor != null) await runs.markiereTorFrei(runId, tor)
     await runs.updateRun(runId, { zustand: runs.ZUSTAND.LAEUFT, tor: null, torFrage: null })
     this.emit('ereignis', runId, { art: 'tor_entschieden', freigegeben })
-    this._laufeTurn(run, prompt)
+    const frisch = (await runs.findRun(runId)) || run
+    this._laufeTurn(frisch, prompt)
   }
 
   /** Eine freie Nachricht des Menschen in einen wartenden/laufenden Lauf (Chat-Ausweg). */
@@ -71,7 +81,7 @@ export class Engine extends EventEmitter {
     const run = await runs.findRun(runId)
     if (!run) throw new Error('Lauf unbekannt.')
     if (this.aktiv && this.aktiv.runId !== runId) throw new Error('Es laeuft bereits ein anderer Lauf.')
-    if (!this.torPruefer.has(runId)) this.torPruefer.set(runId, weiterPruefer())
+    this._sichereTorPruefer(run)
     await runs.updateRun(runId, { zustand: runs.ZUSTAND.LAEUFT, tor: null, torFrage: null })
     this._laufeTurn(run, text)
   }
@@ -134,16 +144,6 @@ export class Engine extends EventEmitter {
     await runs.beenden(run.id, zustand, letzterFehler ? 'Der letzte Schritt endete mit einem Fehler.' : null)
     this.emit('ereignis', run.id, { art: 'lauf_ende', zustand })
   }
-}
-
-/**
- * Fuer einen Lauf, dessen torPruefer nach Serverneustart nicht mehr im Speicher ist: ein Pruefer,
- * der beim naechsten Turn-Ende NICHT erneut anhaelt (der Lauf laeuft dann bis zum Ende durch).
- * Das ist der sichere Default — lieber einmal zu wenig anhalten (der Mensch sieht das Ergebnis
- * und kann erneut eingreifen) als in einer Tor-Schleife haengen.
- */
-function weiterPruefer() {
-  return async () => null
 }
 
 function freigabeText(tor, kommentar) {

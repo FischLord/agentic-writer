@@ -41,6 +41,16 @@ process.on('SIGINT', beenden)
 process.on('SIGTERM', beenden)
 process.on('exit', () => lock.freigeben())
 
+// Sicherheitsnetz: Der Motor startet Turns fire-and-forget. Eine unbehandelte Rejection oder
+// Exception darf nicht den ganzen Server (und damit alle Laeufe) reissen. Loggen und weiterlaufen;
+// die Sperre NICHT freigeben, damit kein zweiter Orchestrator hereinkommt.
+process.on('unhandledRejection', (grund) => {
+  console.error('[unhandledRejection]', grund)
+})
+process.on('uncaughtException', (fehler) => {
+  console.error('[uncaughtException]', fehler)
+})
+
 // ---------------------------------------------------------------- WebSocket-Broadcast
 
 const clients = new Set()
@@ -196,10 +206,15 @@ async function api(req, res, url) {
 /** Startet die zur Aktion gehoerende Funktion. Ein Aktions-Lauf zugleich (Motor ist Singleton). */
 async function aktion(res, body) {
   const { was } = body
-  if (engine.istBeschaeftigt() && !['abbrechen'].includes(was)) {
-    return sendJson(res, 409, {
-      fehler: 'Es laeuft gerade ein anderer Vorgang. Bitte warte, bis er fertig ist oder ein Tor erreicht.',
-    })
+  // Beschaeftigt = ein Turn laeuft ODER ein Lauf wartet an einem Tor. Der zweite Fall steht nur in
+  // der persistierten Wahrheit (der Motor ist zwischen Turns nicht "aktiv"). Beides pruefen, sonst
+  // liesse sich ein zweiter Lauf starten, waehrend einer am Tor wartet -> zwei Schreiber auf projekt/.
+  const wartend = await runs.aktiverRun()
+  if ((engine.istBeschaeftigt() || wartend) && was !== 'abbrechen') {
+    const hinweis = wartend && wartend.zustand === 'WARTET_AUF_TOR'
+      ? `„${wartend.titel}" wartet gerade auf deine Entscheidung. Bitte erst dort freigeben oder ablehnen.`
+      : 'Es laeuft gerade ein anderer Vorgang. Bitte warte, bis er fertig ist oder ein Tor erreicht.'
+    return sendJson(res, 409, { fehler: hinweis })
   }
   try {
     let run

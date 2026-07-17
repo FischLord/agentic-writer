@@ -187,7 +187,8 @@ function uploadKnopf(text, kind, accept, { multiple = false } = {}) {
   inp.type = 'file'
   inp.accept = accept
   inp.multiple = multiple
-  inp.hidden = true
+  // sr-only statt hidden: bleibt im Tab-Fokus und fuer Screenreader erreichbar.
+  inp.className = 'sr-only'
   inp.onchange = () => {
     if (inp.files && inp.files.length) ladeHoch(kind, inp.files)
   }
@@ -374,6 +375,7 @@ function renderDokumente(builds) {
 // ---------------------------------------------------------------- Bühne & Live-Stream
 
 const verlaufPuffer = [] // { art, ... } des aktiven Laufs
+let letzterFehlerRunId = null // welcher FEHLER-Lauf schon weggeklickt wurde
 function renderBuehne() {
   const leer = $('buehne-leer')
   const torBox = $('tor-box')
@@ -381,11 +383,35 @@ function renderBuehne() {
   const status = $('buehne-status')
 
   if (!aktiverRun) {
-    $('buehne-titel').textContent = 'Bereit'
-    status.innerHTML = ''
-    if (!verlaufPuffer.length) leer.hidden = false
     torBox.hidden = true
     chatZeile.hidden = true
+    status.innerHTML = ''
+    // Zuletzt gescheiterten Lauf sichtbar machen — sonst verschwindet ein Fehler spurlos.
+    const gescheitert = (zustand.runs || []).find((r) => r.zustand === 'FEHLER')
+    if (gescheitert && letzterFehlerRunId !== gescheitert.id) {
+      $('buehne-titel').textContent = gescheitert.titel
+      leer.hidden = true
+      const box = el('div', 'v-zeile v-ende fehler')
+      box.style.flexDirection = 'column'
+      box.style.alignItems = 'flex-start'
+      box.append(el('div', null, `✕ „${gescheitert.titel}" wurde nicht abgeschlossen.`))
+      if (gescheitert.fehler) box.append(el('div', 'kapitel-meta', gescheitert.fehler))
+      const btn = el('button', 'knopf knopf-sekundaer', 'Schließen')
+      btn.style.marginTop = '0.5rem'
+      btn.onclick = () => {
+        letzterFehlerRunId = gescheitert.id // nicht erneut zeigen
+        renderBuehne()
+      }
+      // Nur zeigen, wenn der Verlauf nicht ohnehin denselben Fehler enthaelt.
+      const verlauf = $('verlauf')
+      if (!verlaufPuffer.length) {
+        verlauf.innerHTML = ''
+        verlauf.append(box)
+      }
+      return
+    }
+    $('buehne-titel').textContent = 'Bereit'
+    if (!verlaufPuffer.length) leer.hidden = false
     return
   }
 

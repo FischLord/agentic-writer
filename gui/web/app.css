@@ -60,6 +60,21 @@
 * { box-sizing: border-box; }
 html { font-size: 16px; }
 
+/* [hidden] muss IMMER gewinnen. Klassen wie .overlay{display:grid} oder .chat-zeile{display:flex}
+   haben dieselbe Spezifitaet wie das UA-[hidden] und wuerden es sonst ueberschreiben — dann bleiben
+   Overlays trotz hidden sichtbar. Diese Regel (mit !important) macht hidden verlaesslich. */
+[hidden] { display: none !important; }
+
+/* Nur visuell verstecktes, aber fokussierbares Element (fuer versteckte Datei-Inputs):
+   im Tab-Fokus und fuer Screenreader erreichbar, aber unsichtbar. NICHT [hidden] verwenden. */
+.sr-only {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0);
+  white-space: nowrap; border: 0;
+}
+
 /* Sichtbarer Fokus fuer alle bedienbaren Elemente — Tastaturbedienung und Klarheit. */
 :focus-visible {
   outline: 2px solid var(--akzent);
