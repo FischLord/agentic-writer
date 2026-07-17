@@ -218,8 +218,10 @@ function renderSetup(setup, status) {
       label: 'Erstellen',
     },
     { key: 'csl', text: 'Zitierstil (CSL) hinterlegt', upload: { kind: 'csl', text: '+ CSL-Datei', accept: '.csl' } },
+    { key: 'referenceDocx', text: 'Word-Vorlage (optional, Hochschul-Look)', optional: true, upload: { kind: 'referenz', text: '+ Word-Vorlage', accept: '.docx' } },
   ]
-  const alleFertig = punkte.every((p) => setup[p.key])
+  // Optionale Punkte (Word-Vorlage) zaehlen nicht zur Vollstaendigkeit.
+  const alleFertig = punkte.filter((p) => !p.optional).every((p) => setup[p.key])
   $('setup-karte').style.display = alleFertig && status.phase !== 'SETUP' ? 'none' : ''
   for (const p of punkte) {
     const erledigt = !!setup[p.key]
