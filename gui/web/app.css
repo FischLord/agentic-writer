@@ -245,6 +245,36 @@ body {
   border-radius: 6px; margin-bottom: 0.6rem;
 }
 .tor-frage { margin: 0 0 0.75rem; font-size: 1rem; font-weight: 500; }
+
+/* --- TOR 3: strukturierter Claim-Evidence-Plan --- */
+.tor-plan { margin: 0 0 0.85rem; }
+.plan-funktion { font-size: 0.88rem; margin-bottom: 0.6rem; color: var(--text); }
+.plan-label { color: var(--text-leise); font-weight: 600; }
+.plan-ueberschrift { font-size: 0.85rem; font-weight: 650; margin: 0.5rem 0; }
+.plan-claim {
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 8px;
+  padding: 0.6rem 0.75rem; margin-bottom: 0.5rem;
+}
+.plan-claim-kopf { display: flex; gap: 0.5rem; align-items: baseline; margin-bottom: 0.4rem; }
+.plan-schritt {
+  flex-shrink: 0; width: 1.4rem; height: 1.4rem; border-radius: 5px;
+  display: grid; place-items: center; font-weight: 700; font-size: 0.78rem;
+  background: var(--tor-bg); color: var(--tor);
+}
+.plan-aussage { font-weight: 550; font-size: 0.92rem; }
+.plan-beleg { font-size: 0.83rem; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.plan-quelle {
+  font-size: 0.76rem; padding: 0.1rem 0.5rem; border-radius: 5px; font-weight: 600;
+}
+.plan-quelle.citable { background: var(--gut-bg); color: var(--gut); }
+.plan-quelle.nicht-citable { background: var(--warnung-bg); color: var(--warnung); }
+.plan-warnung { color: var(--fehler); font-size: 0.76rem; font-weight: 600; }
+.plan-beleglage { font-size: 0.8rem; color: var(--text-leise); margin-top: 0.3rem; }
+.plan-hinweis {
+  font-size: 0.82rem; padding: 0.5rem 0.7rem; border-radius: 7px; margin-top: 0.5rem;
+}
+.plan-hinweis.warnung { background: var(--warnung-bg); color: var(--warnung); }
+.plan-hinweis.fehler { background: var(--fehler-bg); color: var(--fehler); }
 .tor-dokumente { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem; }
 .tor-doc {
   font-size: 0.8rem; padding: 0.3rem 0.65rem; background: var(--flaeche);

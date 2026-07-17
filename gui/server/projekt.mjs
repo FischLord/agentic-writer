@@ -141,7 +141,10 @@ export function parseCsv(text) {
 const PHASEN = ['SETUP', 'FRAGE', 'GLIEDERUNG', 'RECHERCHE', 'KAPITEL', 'ABSCHLUSS']
 
 function abschnitt(md, ueberschrift) {
-  const re = new RegExp(`^##\\s+${ueberschrift}\\s*$`, 'im')
+  // Ueberschrift escapen: Zeichen wie ( ) / → in Ueberschriften (z.B. "(→ Durchgang 2)") wuerden
+  // sonst als Regex-Metazeichen interpretiert und die Sektion nicht gefunden.
+  const escaped = ueberschrift.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`^##\\s+${escaped}\\s*$`, 'im')
   const m = re.exec(md)
   if (!m) return null
   const rest = md.slice(m.index + m[0].length)
@@ -422,6 +425,95 @@ export async function readGliederung() {
     raw: md,
     kapitel: kapitel.filter((k) => (gesehen.has(k.nummer) ? false : gesehen.add(k.nummer))),
   }
+}
+
+/**
+ * Liest EINEN Argumentationsplan (TOR 3) strukturiert ein — aufgeschluesselt in seine Claims.
+ *
+ * Warum strukturiert statt Rohdokument: TOR 3 ist laut Verfassung das wichtigste Tor, hier steckt
+ * das Denken des Menschen. Ein Dokument mit drei Knoepfen verleitet zum Abnicken. Aufgeschluesselt
+ * kann der Mensch Aussage fuer Aussage pruefen: Was wird behauptet, mit welcher Quelle belegt, ist
+ * die Beleglage tragfaehig, ist die Quelle ueberhaupt CITABLE. Genau das schuetzt vor der
+ * Abnick-Gefahr, die die Verfassung selbst benennt.
+ */
+export async function readArgumentationsplan(nummer) {
+  const nr = Number(nummer)
+  const p = path.join(PATHS.argumentation, `kapitel-${String(nr).padStart(2, '0')}.md`)
+  const md = await readText(p)
+  if (md === null) throw new Error(`Fuer Kapitel ${nummer} liegt noch kein Argumentationsplan vor.`)
+
+  const funktion = klartext(abschnitt(md, 'Funktion des Kapitels im roten Faden') || '')
+  const funktionEcht = funktion && !/^TBD/i.test(funktion) ? funktion : null
+
+  // Quellen fuers Anreichern (Autor/Jahr/Status je key).
+  const { register } = await readQuellen()
+  const quellenByKey = {}
+  for (const q of register) if (q.key) quellenByKey[q.key] = q
+
+  // Die Claim-Tabelle: | Schritt | Claim | claim_id | belegende Quelle(n) | Beleglage |
+  const tabellenBlock = abschnitt(md, 'Argumentationsschritte → Claims → Belege') || ''
+  const schritte = []
+  const zeilen = tabellenBlock
+    .split('\n')
+    .map((z) => z.trim())
+    .filter((z) => z.startsWith('|'))
+  for (const z of zeilen.slice(2)) {
+    // Kopf + Trennzeile ueberspringen
+    const zellen = z
+      .split('|')
+      .slice(1, -1)
+      .map((c) => klartext(c))
+    if (zellen.length < 5) continue
+    const [schritt, claim, claimId, quellenRoh, beleglage] = zellen
+    if (!claim || /^TBD/i.test(claim) || claim === '—' || claim === '-') continue
+    // Quellen-Keys aus der Zelle ziehen (koennen mehrere sein, mit Komma/Leerzeichen getrennt)
+    const keys = (quellenRoh || '')
+      .split(/[,;\s]+/)
+      .map((k) => k.replace(/[`@]/g, '').trim())
+      .filter((k) => k && !/^TBD$/i.test(k) && k !== '—' && k !== '-')
+    const quellen = keys.map((key) => {
+      const q = quellenByKey[key]
+      return {
+        key,
+        autor: q?.autor || '',
+        jahr: q?.jahr || '',
+        status: (q?.status || '').toUpperCase(),
+        citable: (q?.status || '').toUpperCase() === 'CITABLE',
+        imRegister: !!q,
+      }
+    })
+    schritte.push({
+      schritt: schritt || String(schritte.length + 1),
+      claim,
+      claimId: claimId && !/^TBD$/i.test(claimId) ? claimId.replace(/`/g, '') : null,
+      quellen,
+      beleglage: beleglage && !/^TBD$/i.test(beleglage) ? beleglage : null,
+    })
+  }
+
+  // Offene Belege / Luecken als Warnhinweise fuer den Menschen.
+  const offene = listenpunkte(abschnitt(md, 'Offene Belege / benötigte Exzerpte (→ Durchgang 2)'))
+  const luecken = listenpunkte(abschnitt(md, 'Bekannte Lücken / fehlende Quellen (→ suchauftraege.md)'))
+
+  return {
+    nummer: nr,
+    pfad: rel(p),
+    funktion: funktionEcht,
+    schritte,
+    offeneBelege: offene,
+    luecken,
+  }
+}
+
+/** Nicht-leere, nicht-TBD-Listenpunkte aus einem Abschnitt. */
+function listenpunkte(block) {
+  if (!block) return []
+  return block
+    .split('\n')
+    .map((z) => z.trim())
+    .filter((z) => /^[-*]\s+/.test(z))
+    .map((z) => klartext(z.replace(/^[-*]\s+/, '')))
+    .filter((z) => z && !/^TBD/i.test(z))
 }
 
 export async function readReviews() {

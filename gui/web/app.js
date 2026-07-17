@@ -456,6 +456,14 @@ function zeigeTor(run) {
   $('tor-marke').textContent = istZahl ? `TOR ${run.tor}` : 'Sichtung'
   $('tor-frage').textContent = run.torFrage || 'Bitte prüfen und entscheiden.'
 
+  // TOR 3: den Argumentationsplan strukturiert aufschluesseln (das wichtigste Tor).
+  const planBox = $('tor-plan')
+  planBox.hidden = true
+  planBox.innerHTML = ''
+  if (run.tor === 3 && run.kapitel) {
+    ladeUndZeigePlan(run.kapitel, planBox)
+  }
+
   // Dokumente zum Tor anbieten (Plan, Kapitel, Reviews)
   const docs = $('tor-dokumente')
   docs.innerHTML = ''
@@ -475,6 +483,74 @@ function zeigeTor(run) {
     $('chat-eingabe').focus()
   }
   $('chat-senden').onclick = () => sendeNachricht(run.id)
+}
+
+/**
+ * Laedt den Argumentationsplan und schluesselt ihn strukturiert auf: jede geplante Aussage einzeln
+ * mit ihrer Quelle und deren CITABLE-Status. So bleibt TOR 3 ein echter Denkakt — der Mensch sieht
+ * Aussage fuer Aussage, was behauptet wird und ob der Beleg traegt, statt nur ein Dokument abzunicken.
+ */
+async function ladeUndZeigePlan(kapitel, box) {
+  try {
+    const plan = await api(`/api/argumentationsplan?nummer=${encodeURIComponent(kapitel)}`)
+    box.hidden = false
+    box.innerHTML = ''
+    if (plan.funktion) {
+      const f = el('div', 'plan-funktion')
+      f.append(el('span', 'plan-label', 'Funktion im roten Faden: '))
+      f.append(el('span', null, plan.funktion))
+      box.append(f)
+    }
+    const ueberschrift = el('div', 'plan-ueberschrift', `${plan.schritte.length} geplante Aussage(n) — bitte einzeln prüfen:`)
+    box.append(ueberschrift)
+
+    for (const s of plan.schritte) {
+      const karte = el('div', 'plan-claim')
+      const kopf = el('div', 'plan-claim-kopf')
+      kopf.append(el('span', 'plan-schritt', s.schritt))
+      kopf.append(el('span', 'plan-aussage', s.claim))
+      karte.append(kopf)
+
+      const belegZeile = el('div', 'plan-beleg')
+      belegZeile.append(el('span', 'plan-label', 'Beleg: '))
+      if (!s.quellen.length) {
+        belegZeile.append(el('span', 'plan-warnung', '⚠ keine Quelle angegeben'))
+      } else {
+        for (const q of s.quellen) {
+          const wer = q.autor ? `${q.autor}${q.jahr ? ' ' + q.jahr : ''}` : q.key
+          const chip = el('span', `plan-quelle ${q.citable ? 'citable' : 'nicht-citable'}`)
+          chip.textContent = wer
+          if (!q.imRegister) chip.title = `Quelle ${q.key} steht nicht im Register`
+          else if (!q.citable) chip.title = `Quelle ist ${q.status}, noch nicht zitierfähig (CITABLE)`
+          else chip.title = 'zitierfähig (CITABLE)'
+          belegZeile.append(chip)
+          if (!q.citable) belegZeile.append(el('span', 'plan-warnung', ` ⚠ nicht CITABLE`))
+        }
+      }
+      karte.append(belegZeile)
+      if (s.beleglage) {
+        karte.append(el('div', 'plan-beleglage', `Beleglage: ${s.beleglage}`))
+      }
+      box.append(karte)
+    }
+
+    if (plan.offeneBelege.length) {
+      const o = el('div', 'plan-hinweis warnung')
+      o.append(el('strong', null, 'Noch offene Belege: '))
+      o.append(el('span', null, plan.offeneBelege.join('; ')))
+      box.append(o)
+    }
+    if (plan.luecken.length) {
+      const l = el('div', 'plan-hinweis fehler')
+      l.append(el('strong', null, 'Bekannte Lücken: '))
+      l.append(el('span', null, plan.luecken.join('; ')))
+      box.append(l)
+    }
+  } catch (e) {
+    box.hidden = false
+    box.innerHTML = ''
+    box.append(el('div', 'plan-hinweis', `Der Plan konnte nicht strukturiert gelesen werden: ${e.message}. Nutze den Dokument-Knopf unten.`))
+  }
 }
 
 function dokumenteFuerTor(run) {
