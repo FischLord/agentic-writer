@@ -258,9 +258,14 @@ body {
 /* --- Chat-Zeile --- */
 .chat-zeile { display: flex; gap: 0.6rem; margin-top: 0.9rem; align-items: flex-end; }
 .chat-eingabe {
-  flex: 1; border: 1px solid var(--rand); border-radius: 8px; padding: 0.6rem;
+  flex: 1; min-width: 0; /* ohne min-width:0 kann das Feld nicht schrumpfen und sprengt die Zeile */
+  border: 1px solid var(--rand); border-radius: 8px; padding: 0.6rem;
   font-family: var(--font); font-size: 0.9rem; background: var(--flaeche); color: var(--text); resize: vertical;
 }
+.chat-zeile .knopf { flex-shrink: 0; }
+
+/* Platzhaltertext einheitlich und in beiden Themes lesbar */
+textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1; }
 
 /* --- Quellen --- */
 .quellen-kopf { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }

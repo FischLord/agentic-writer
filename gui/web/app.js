@@ -122,8 +122,9 @@ function renderNaechsterSchritt(p) {
   const tore = Object.fromEntries(p.status.tore.map((t) => [t.nummer, t.freigegeben]))
   let empf = null
 
-  if (!s.vorgaben) empf = { text: 'Lege den Leitfaden deiner Hochschule ab und lass die Vorgaben einlesen.', was: 'vorgaben', label: 'Vorgaben einlesen', braucht: 'leitfaden' }
-  else if (!s.stilprofil) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', was: 'stilprofil', label: 'Stilprofil erstellen', braucht: 'stil' }
+  if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch — dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt' } }
+  else if (!s.stilprofil && !(s.stilreferenzen || []).length) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', upload: { kind: 'stilreferenz', text: 'Eigene Texte hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
+  else if (!s.stilprofil) empf = { text: 'Deine Texte liegen bereit. Jetzt kann ich dein Stilprofil erstellen.', was: 'stilprofil', label: 'Stilprofil erstellen' }
   else if (!tore[1]) empf = { text: 'Als Erstes: deine Forschungsfrage. Erst die Frage, dann die Struktur.', was: 'forschungsfrage', label: 'Forschungsfrage beginnen', overlay: 'thema' }
   else if (!tore[2]) empf = { text: 'Die Frage steht. Jetzt die grobe Gliederung entwerfen.', was: 'gliederung', label: 'Gliederung entwerfen' }
   else if (p.quellen.anzahlDateien === 0) empf = { text: 'Lade jetzt echte PDFs zu deinem Thema hoch (rechts) und sichte sie.', was: null, label: null }
@@ -136,11 +137,15 @@ function renderNaechsterSchritt(p) {
   }
 
   txt.textContent = p.status.naechsterSchritt || empf.text
-  if (empf.label) {
+  if (empf.upload) {
+    // Der naechste Schritt ist ein Datei-Upload -> echter Hochlade-Knopf, kein Schein-Klick.
+    const lbl = uploadKnopf(empf.upload.text, empf.upload.kind, empf.upload.accept, { multiple: empf.upload.multiple })
+    lbl.className = 'knopf knopf-primaer'
+    knopfBox.append(lbl)
+  } else if (empf.label) {
     const btn = el('button', 'knopf knopf-primaer', empf.label)
     btn.onclick = () => {
       if (empf.overlay === 'thema') return oeffneThema()
-      if (empf.braucht === 'leitfaden') return $('naechster-schritt-karte').scrollIntoView()
       aktion({ was: empf.was, nummer: empf.nummer })
     }
     knopfBox.append(btn)
@@ -175,13 +180,43 @@ function renderTore(tore) {
   }
 }
 
+/** Ein Datei-Hochlade-Knopf als <label> — versteckt ein file-input dahinter. */
+function uploadKnopf(text, kind, accept, { multiple = false } = {}) {
+  const label = el('label', 'tat', text)
+  const inp = el('input')
+  inp.type = 'file'
+  inp.accept = accept
+  inp.multiple = multiple
+  inp.hidden = true
+  inp.onchange = () => {
+    if (inp.files && inp.files.length) ladeHoch(kind, inp.files)
+  }
+  label.append(inp)
+  return label
+}
+
 function renderSetup(setup, status) {
   const ul = $('setup')
   ul.innerHTML = ''
+  // Reihenfolge = Abhaengigkeit: erst Leitfaden hochladen, dann einlesen; erst Textproben, dann Profil.
   const punkte = [
-    { key: 'vorgaben', text: 'Hochschul-Vorgaben eingelesen', was: 'vorgaben', label: 'Einlesen' },
-    { key: 'csl', text: 'Zitierstil (CSL) hinterlegt', upload: 'csl' },
-    { key: 'stilprofil', text: 'Stilprofil erstellt', was: 'stilprofil', label: 'Erstellen' },
+    {
+      key: 'vorgaben',
+      text: 'Hochschul-Vorgaben eingelesen',
+      // Zwei Schritte an einem Punkt: Leitfaden hochladen, dann einlesen.
+      upload: { kind: 'leitfaden', text: '+ Leitfaden', accept: '.pdf,.docx,.md,.txt,.odt' },
+      was: 'vorgaben',
+      label: 'Einlesen',
+    },
+    {
+      key: 'stilprofil',
+      text: 'Stilprofil erstellt',
+      hinweis: 'Braucht 2–3 eigene frühere Texte.',
+      upload: { kind: 'stilreferenz', text: '+ Eigener Text', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true, zaehler: 'stilreferenzen' },
+      was: 'stilprofil',
+      label: 'Erstellen',
+    },
+    { key: 'csl', text: 'Zitierstil (CSL) hinterlegt', upload: { kind: 'csl', text: '+ CSL-Datei', accept: '.csl' } },
   ]
   const alleFertig = punkte.every((p) => setup[p.key])
   $('setup-karte').style.display = alleFertig && status.phase !== 'SETUP' ? 'none' : ''
@@ -189,21 +224,28 @@ function renderSetup(setup, status) {
     const erledigt = !!setup[p.key]
     const li = el('li', erledigt ? 'erledigt' : 'offen')
     li.append(el('span', 'haken', erledigt ? '✓' : '○'))
-    li.append(el('span', null, p.text))
+    const txt = el('span', null, p.text)
+    li.append(txt)
     if (!erledigt) {
+      // Wenn ein Zaehler-Upload (Textproben): zeigen, wie viele schon da sind.
+      if (p.upload && p.upload.zaehler) {
+        const n = (setup[p.upload.zaehler] || []).length
+        if (n) txt.append(el('span', 'kapitel-meta', `  (${n} abgelegt)`))
+        else if (p.hinweis) txt.append(el('span', 'kapitel-meta', `  ${p.hinweis}`))
+      }
+      // Upload-Knopf (falls vorgesehen)
+      if (p.upload) {
+        li.append(uploadKnopf(p.upload.text, p.upload.kind, p.upload.accept, { multiple: p.upload.multiple }))
+      }
+      // Aktions-Knopf (Einlesen/Erstellen). Bei Abhaengigkeit erst freigeben, wenn Voraussetzung da.
       if (p.was) {
+        const bereit =
+          p.key === 'stilprofil' ? (setup.stilreferenzen || []).length > 0 : true
         const btn = el('button', 'tat', p.label)
+        btn.disabled = !bereit
+        if (!bereit) btn.title = 'Zuerst mindestens einen eigenen Text hochladen.'
         btn.onclick = () => aktion({ was: p.was })
         li.append(btn)
-      } else if (p.upload) {
-        const label = el('label', 'tat', 'Hochladen')
-        const inp = el('input')
-        inp.type = 'file'
-        inp.accept = '.csl'
-        inp.hidden = true
-        inp.onchange = () => ladeHoch(p.upload, inp.files)
-        label.append(inp)
-        li.append(label)
       }
     }
     ul.append(li)
@@ -354,7 +396,18 @@ function renderBuehne() {
     status.innerHTML = ''
     zeigeTor(aktiverRun)
   } else {
+    // Laufender Vorgang: Puls + Abbrechen-Knopf, damit ein haengender Lauf die App nicht sperrt.
     status.innerHTML = '<span class="puls"></span> arbeitet …'
+    const stop = el('button', 'knopf knopf-sekundaer', 'Vorgang abbrechen')
+    stop.style.marginLeft = '0.75rem'
+    stop.style.padding = '0.3rem 0.8rem'
+    stop.style.fontSize = '0.82rem'
+    stop.onclick = () => {
+      if (confirm('Den laufenden Vorgang wirklich abbrechen? Der bisherige Stand bleibt erhalten.')) {
+        api('/api/abbrechen', { runId: aktiverRun.id }).catch((e) => alert(e.message))
+      }
+    }
+    status.append(stop)
     torBox.hidden = true
     chatZeile.hidden = true
   }
