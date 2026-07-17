@@ -1,0 +1,572 @@
+/**
+ * Liest den Zustand der Arbeit aus dem Dateisystem.
+ *
+ * Leitgedanke: status.md ist fuer ein Sprachmodell geschrieben, nicht fuer ein Programm — Phase
+ * als Kommentar hinter einem Backtick, Tore als Checkboxen, "Naechster Schritt" als Fliesstext.
+ * Und sie wird am ENDE eines Laufs aktualisiert: bricht ein Lauf ab, behauptet sie etwas Falsches.
+ * Ein Cockpit, das sie blind rendert, zeigt die Luege gross und schoen an.
+ *
+ * Darum zwei Ebenen:
+ *   1. NACHGESEHEN — alles, was am Dateisystem pruefbar ist (PDFs, Registerzeilen, Kapiteldateien,
+ *      Belege), wird gezaehlt statt geglaubt. Das ist die operative Wahrheit der Oberflaeche.
+ *   2. GEGLAUBT — nur was nirgends sonst steht (Phase, "Naechster Schritt", Freigabedaten) kommt
+ *      aus status.md. Scheitert das Parsen, liefern wir null und die Oberflaeche sagt "unklar" —
+ *      niemals einen geratenen Wert.
+ * Weichen beide voneinander ab, ist das ein Befund fuer den Menschen, kein Grund zum Ausgleichen.
+ */
+import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
+import path from 'node:path'
+import { PATHS, PROJEKT, REPO } from './config.mjs'
+
+// ---------------------------------------------------------------- kleine Helfer
+
+async function readText(file) {
+  try {
+    return await fs.readFile(file, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+async function listDir(dir, { ext = null, skipDotfiles = true } = {}) {
+  try {
+    const entries = await fs.readdir(dir, { withFileTypes: true })
+    return entries
+      .filter((e) => e.isFile())
+      .map((e) => e.name)
+      .filter((n) => !(skipDotfiles && n.startsWith('.')))
+      .filter((n) => !ext || ext.includes(path.extname(n).toLowerCase()))
+      .sort((a, b) => a.localeCompare(b, 'de'))
+  } catch {
+    return []
+  }
+}
+
+async function statOf(file) {
+  try {
+    const s = await fs.stat(file)
+    return { groesse: s.size, geaendert: s.mtime.toISOString() }
+  } catch {
+    return null
+  }
+}
+
+export function exists(file) {
+  return fsSync.existsSync(file)
+}
+
+/** Projektrelativer POSIX-Pfad — das, was der Mensch in Meldungen lesen soll. */
+export function rel(file) {
+  return path.relative(REPO, file).split(path.sep).join('/')
+}
+
+// ---------------------------------------------------------------- CSV
+
+/**
+ * Minimaler, aber korrekter CSV-Leser: versteht Anfuehrungszeichen, verdoppelte Anfuehrungszeichen
+ * und Zeilenumbrueche im Feld. Die Register sind von Hand und von Agents editierbar — ein
+ * naives split(',') zerlegt den ersten Titel mit Komma falsch und meldet dann stumm Unsinn.
+ */
+export function parseCsv(text) {
+  if (!text || !text.trim()) return { header: [], rows: [] }
+  const rows = []
+  let row = []
+  let field = ''
+  let quoted = false
+  let i = 0
+  const push = () => {
+    row.push(field)
+    field = ''
+  }
+  const endRow = () => {
+    push()
+    if (row.length > 1 || row[0] !== '') rows.push(row)
+    row = []
+  }
+  while (i < text.length) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field += '"'
+          i += 2
+          continue
+        }
+        quoted = false
+        i++
+        continue
+      }
+      field += c
+      i++
+      continue
+    }
+    if (c === '"') {
+      quoted = true
+      i++
+      continue
+    }
+    if (c === ',') {
+      push()
+      i++
+      continue
+    }
+    if (c === '\r') {
+      i++
+      continue
+    }
+    if (c === '\n') {
+      endRow()
+      i++
+      continue
+    }
+    field += c
+    i++
+  }
+  if (field !== '' || row.length) endRow()
+  if (!rows.length) return { header: [], rows: [] }
+  const header = rows[0].map((h) => h.trim())
+  const objects = rows.slice(1).map((r) => {
+    const o = {}
+    header.forEach((h, idx) => {
+      o[h] = (r[idx] ?? '').trim()
+    })
+    return o
+  })
+  return { header, rows: objects }
+}
+
+// ---------------------------------------------------------------- status.md
+
+const PHASEN = ['SETUP', 'FRAGE', 'GLIEDERUNG', 'RECHERCHE', 'KAPITEL', 'ABSCHLUSS']
+
+function abschnitt(md, ueberschrift) {
+  const re = new RegExp(`^##\\s+${ueberschrift}\\s*$`, 'im')
+  const m = re.exec(md)
+  if (!m) return null
+  const rest = md.slice(m.index + m[0].length)
+  const next = /^##\s+/m.exec(rest)
+  return (next ? rest.slice(0, next.index) : rest).trim()
+}
+
+function checkboxen(block) {
+  if (!block) return []
+  const out = []
+  const re = /^[-*]\s+\[( |x|X)\]\s+(.*)$/gm
+  let m
+  while ((m = re.exec(block))) {
+    out.push({ erledigt: m[1].toLowerCase() === 'x', text: m[2].trim() })
+  }
+  return out
+}
+
+/** Markdown-Auszeichnung entfernen, damit die Oberflaeche Klartext zeigt. */
+function klartext(s) {
+  return s
+    .replace(/\*\*/g, '')
+    .replace(/`/g, '')
+    .replace(/^_+|_+$/g, '')
+    .trim()
+}
+
+/**
+ * Liest status.md tolerant. Jedes Feld ist einzeln fehlbar: Was nicht sicher erkannt wird, ist
+ * null und wird als "unklar" angezeigt. warnungen[] sagt dem Menschen, WAS nicht gelesen werden
+ * konnte — eine stille Fehlanzeige waere schlimmer als gar keine.
+ */
+export async function readStatus() {
+  const md = await readText(PATHS.status)
+  if (md === null) {
+    return {
+      vorhanden: false,
+      phase: null,
+      tore: [],
+      setup: [],
+      kapitel: [],
+      naechsterSchritt: null,
+      warnungen: [`${rel(PATHS.status)} fehlt.`],
+    }
+  }
+  const warnungen = []
+
+  // Phase: `SETUP` <!-- SETUP | FRAGE | ... -->
+  let phase = null
+  const phasenBlock = abschnitt(md, 'Aktuelle Phase')
+  if (phasenBlock) {
+    const m = /`([A-ZÄÖÜ_]+)`/.exec(phasenBlock)
+    if (m && PHASEN.includes(m[1])) phase = m[1]
+  }
+  if (!phase) warnungen.push('Die aktuelle Phase liess sich aus status.md nicht lesen.')
+
+  // Tore
+  const tore = checkboxen(abschnitt(md, 'Tore')).map((c) => {
+    const nummer = /TOR\s*(\d)/i.exec(c.text)
+    const datum = /freigegeben am:\s*(.+?)\s*$/i.exec(c.text)
+    const d = datum ? datum[1].trim() : ''
+    return {
+      nummer: nummer ? Number(nummer[1]) : null,
+      titel: klartext(c.text.replace(/freigegeben am:.*$/i, '')),
+      freigegeben: c.erledigt,
+      datum: d && d !== '—' && d !== '-' ? d : null,
+    }
+  })
+  if (!tore.length) warnungen.push('Der Abschnitt "Tore" liess sich aus status.md nicht lesen.')
+
+  // Setup-Checkliste
+  const setup = checkboxen(abschnitt(md, 'Setup-Checkliste')).map((c) => ({
+    erledigt: c.erledigt,
+    text: klartext(c.text),
+  }))
+
+  // Kapiteltabelle
+  const kapitel = []
+  const kapBlock = abschnitt(md, 'Kapitel')
+  if (kapBlock) {
+    const zeilen = kapBlock
+      .split('\n')
+      .map((z) => z.trim())
+      .filter((z) => z.startsWith('|'))
+    for (const z of zeilen.slice(2)) {
+      const zellen = z
+        .split('|')
+        .slice(1, -1)
+        .map((c) => klartext(c))
+      if (zellen.length < 5) continue
+      if (!zellen[0] || zellen[0] === '—' || zellen[0] === '-') continue
+      kapitel.push({
+        kapitel: zellen[0],
+        claimPlan: zellen[1],
+        geschrieben: zellen[2],
+        geprueft: zellen[3],
+        freigegeben: zellen[4],
+      })
+    }
+  }
+
+  // Naechster Schritt
+  let naechsterSchritt = null
+  const nsBlock = abschnitt(md, 'Nächster Schritt') || abschnitt(md, 'Naechster Schritt')
+  if (nsBlock) {
+    const t = klartext(nsBlock.replace(/^_\((.*)\)_$/s, '$1'))
+    // Der Vorlagen-Platzhalter ist keine Ansage.
+    if (t && !/^\(?z\.\s?B\./i.test(t)) naechsterSchritt = t
+  }
+
+  return { vorhanden: true, phase, tore, setup, kapitel, naechsterSchritt, warnungen }
+}
+
+// ---------------------------------------------------------------- Quellen
+
+/**
+ * Quellenlage — gezaehlt, nicht geglaubt.
+ *
+ * Meldet ausserdem zwei Integritaetsbefunde, die im Alltag wirklich vorkommen:
+ *   verwaisteDateien — PDF liegt da, steht aber in keinem Register (nie gescannt)
+ *   fehlendeDateien  — Register verweist auf eine Datei, die es nicht (mehr) gibt
+ * Der zweite Fall ist der gefaehrliche: Eine Quelle, deren Datei fehlt, darf nach dem
+ * Zitations-Gesetz nie CITABLE sein.
+ */
+export async function readQuellen() {
+  const dateien = await listDir(PATHS.sources, { ext: ['.pdf'] })
+  const csv = await readText(PATHS.quellenRegister)
+  const { rows } = parseCsv(csv)
+
+  const register = rows.map((r) => ({
+    key: r.key || '',
+    autor: r.autor || '',
+    jahr: r.jahr || '',
+    auflage: r.auflage || '',
+    titel: r.titel || '',
+    typ: r.typ || '',
+    datei: r.datei || '',
+    relevanz: r.relevanz || '',
+    status: (r.status || '').toUpperCase(),
+    geprueftVon: r.geprueft_von || '',
+    notiz: r.notiz || '',
+    dateiVorhanden: r.datei ? dateien.includes(r.datei) : false,
+  }))
+
+  const imRegister = new Set(register.map((r) => r.datei).filter(Boolean))
+  const verwaisteDateien = dateien.filter((d) => !imRegister.has(d))
+  const fehlendeDateien = register.filter((r) => r.datei && !r.dateiVorhanden)
+  const citableOhneDatei = fehlendeDateien.filter((r) => r.status === 'CITABLE')
+
+  const nachStatus = {}
+  for (const r of register) nachStatus[r.status || 'OHNE'] = (nachStatus[r.status || 'OHNE'] || 0) + 1
+
+  return {
+    dateien,
+    anzahlDateien: dateien.length,
+    register,
+    anzahlRegister: register.length,
+    citable: register.filter((r) => r.status === 'CITABLE').length,
+    nachStatus,
+    verwaisteDateien,
+    fehlendeDateien: fehlendeDateien.map((r) => ({ key: r.key, datei: r.datei, status: r.status })),
+    citableOhneDatei: citableOhneDatei.map((r) => ({ key: r.key, datei: r.datei })),
+  }
+}
+
+export async function readClaims() {
+  const csv = await readText(PATHS.claimRegister)
+  const { rows } = parseCsv(csv)
+  const claims = rows.map((r) => ({
+    id: r.claim_id || '',
+    kapitel: r.kapitel || '',
+    claim: r.claim || '',
+    quelle: r.quelle_key || '',
+    belegTyp: r.beleg_typ || '',
+    seite: r.seite || '',
+    zitat: r.zitat_kurz || '',
+    status: (r.status || '').toUpperCase(),
+  }))
+  const nachStatus = {}
+  for (const c of claims) nachStatus[c.status || 'OHNE'] = (nachStatus[c.status || 'OHNE'] || 0) + 1
+  return { claims, anzahl: claims.length, nachStatus }
+}
+
+// ---------------------------------------------------------------- Kapitel
+
+const ANKER_RE = /<!--\s*claim:\s*([^>]*?)\s*-->/g
+const ZITAT_RE = /\[@([^\]\s,;]+)/g
+
+/**
+ * Kapitel aus dem Dateisystem — was wirklich geschrieben ist, nicht was die Tabelle behauptet.
+ * Zaehlt zugleich Claim-Anker und Zitierschluessel im Text: Beides sind die Bruecken zwischen
+ * Text und Beleg, und ihre Zahl sagt dem Menschen mehr ueber den Stand als ein Haken.
+ */
+export async function readKapitel() {
+  const dateien = await listDir(PATHS.chapters, { ext: ['.md'] })
+  const out = []
+  for (const datei of dateien) {
+    const p = path.join(PATHS.chapters, datei)
+    const text = (await readText(p)) || ''
+    const anker = new Set()
+    let m
+    ANKER_RE.lastIndex = 0
+    while ((m = ANKER_RE.exec(text))) {
+      for (const id of m[1].split(',')) {
+        const t = id.trim()
+        if (t) anker.add(t)
+      }
+    }
+    const zitate = new Set()
+    ZITAT_RE.lastIndex = 0
+    while ((m = ZITAT_RE.exec(text))) zitate.add(m[1])
+    const nummer = /^(\d+)/.exec(datei)
+    out.push({
+      datei,
+      pfad: rel(p),
+      nummer: nummer ? Number(nummer[1]) : null,
+      titel: datei.replace(/\.md$/, '').replace(/^\d+[-_]?/, '').replace(/[-_]/g, ' '),
+      woerter: text.split(/\s+/).filter(Boolean).length,
+      anker: [...anker],
+      zitate: [...zitate],
+      ...(await statOf(p)),
+    })
+  }
+  return out
+}
+
+/** Kapitelueberschriften aus der freigegebenen Gliederung — die Soll-Struktur. */
+export async function readGliederung() {
+  const md = await readText(PATHS.gliederung)
+  if (md === null) return { vorhanden: false, kapitel: [], raw: null }
+  const kapitel = []
+  const re = /^\s*(?:[-*]\s+)?(?:\*\*)?(\d+(?:\.\d+)?)[.)]?\s+([^\n*|]+?)(?:\*\*)?\s*$/gm
+  let m
+  while ((m = re.exec(md))) {
+    const nr = m[1]
+    if (nr.includes('.')) continue // Unterkapitel: fuer den Ueberblick zu fein
+    kapitel.push({ nummer: Number(nr), titel: m[2].trim() })
+  }
+  const gesehen = new Set()
+  return {
+    vorhanden: true,
+    raw: md,
+    kapitel: kapitel.filter((k) => (gesehen.has(k.nummer) ? false : gesehen.add(k.nummer))),
+  }
+}
+
+export async function readReviews() {
+  const dateien = await listDir(PATHS.reviews, { ext: ['.md'] })
+  const out = []
+  for (const datei of dateien) {
+    const p = path.join(PATHS.reviews, datei)
+    const text = (await readText(p)) || ''
+    const kap = /kapitel-(\d+)/i.exec(datei)
+    const rolle = /kapitel-\d+-(.+)\.md$/i.exec(datei)
+    // Urteil: das Wort BLOCKED/OK, wie die Pruefagenten es melden.
+    const blocked = /\bBLOCKED\b/.test(text)
+    out.push({
+      datei,
+      pfad: rel(p),
+      kapitel: kap ? Number(kap[1]) : null,
+      rolle: rolle ? rolle[1] : datei.replace(/\.md$/, ''),
+      urteil: blocked ? 'BLOCKED' : /\bOK\b/.test(text) ? 'OK' : null,
+      ...(await statOf(p)),
+    })
+  }
+  return out
+}
+
+export async function readArgumentationsplaene() {
+  const dateien = await listDir(PATHS.argumentation, { ext: ['.md'] })
+  const out = []
+  for (const datei of dateien) {
+    if (/^VORLAGE/i.test(datei)) continue
+    const p = path.join(PATHS.argumentation, datei)
+    const kap = /kapitel-(\d+)/i.exec(datei)
+    out.push({ datei, pfad: rel(p), kapitel: kap ? Number(kap[1]) : null, ...(await statOf(p)) })
+  }
+  return out
+}
+
+export async function readBuilds() {
+  const dateien = await listDir(PATHS.buildOut, { ext: ['.docx'] })
+  const out = []
+  for (const datei of dateien) {
+    out.push({ datei, ...(await statOf(path.join(PATHS.buildOut, datei))) })
+  }
+  return out.sort((a, b) => (b.geaendert || '').localeCompare(a.geaendert || ''))
+}
+
+// ---------------------------------------------------------------- Setup
+
+/**
+ * Ist eine Datei ECHT ausgefuellt oder nur die Vorlage?
+ *
+ * Alle Setup-Dateien existieren im Repo von Anfang an als Template mit `TBD`-Platzhaltern. Ein
+ * blosses exists() meldete "fertig", obwohl nichts eingelesen wurde — genau die Fehlanzeige, die
+ * das Cockpit vermeiden soll. Als "ausgefuellt" gilt eine Datei, deren inhaltliche Zeilen (ohne
+ * Ueberschrift, Zitat-Bloecke, HTML-Kommentare) kein TBD mehr tragen und substanziellen Text haben.
+ */
+async function istAusgefuellt(file) {
+  const text = await readText(file)
+  if (text === null) return false
+  const zeilen = text
+    .split('\n')
+    .map((z) => z.trim())
+    .filter(Boolean)
+    .filter((z) => !z.startsWith('#')) // Ueberschriften
+    .filter((z) => !z.startsWith('>')) // Zitat-/Hinweisbloecke der Vorlage
+    .map((z) => z.replace(/<!--.*?-->/g, '').trim()) // HTML-Kommentare
+    .filter(Boolean)
+  const inhalt = zeilen.join(' ')
+  if (!inhalt) return false
+  // Noch TBD-Platzhalter im inhaltlichen Teil -> nicht ausgefuellt.
+  if (/\bTBD\b/.test(inhalt)) return false
+  // Mindestens etwas Substanz (nicht nur ein Wort).
+  return inhalt.length > 40
+}
+
+/** Was fuer den Start dasein muss — am Dateiinhalt geprueft, nicht an der Checkliste geglaubt. */
+export async function readSetup() {
+  const [stilreferenzen, vorgaben, stilprofil, forschungsfrage, gliederung] = await Promise.all([
+    listDir(PATHS.stilreferenzen),
+    istAusgefuellt(PATHS.vorgaben),
+    istAusgefuellt(PATHS.stilprofil),
+    istAusgefuellt(PATHS.forschungsfrage),
+    istAusgefuellt(PATHS.gliederung),
+  ])
+  return {
+    vorgaben,
+    stilprofil,
+    csl: exists(PATHS.csl),
+    referenceDocx: exists(PATHS.referenceDocx),
+    stilreferenzen,
+    forschungsfrage,
+    gliederung,
+  }
+}
+
+// ---------------------------------------------------------------- Gesamtbild
+
+/**
+ * Der Zustand, den das Cockpit zeigt.
+ *
+ * `abgleich` sammelt Stellen, an denen status.md und Dateisystem auseinanderlaufen. Das ist die
+ * Antwort auf "status.md kann luegen": nicht heimlich korrigieren, sondern sichtbar machen.
+ */
+export async function readAll() {
+  const [status, quellen, claims, kapitelDateien, gliederung, reviews, plaene, builds, setup] =
+    await Promise.all([
+      readStatus(),
+      readQuellen(),
+      readClaims(),
+      readKapitel(),
+      readGliederung(),
+      readReviews(),
+      readArgumentationsplaene(),
+      readBuilds(),
+      readSetup(),
+    ])
+
+  const abgleich = []
+
+  for (const w of status.warnungen) abgleich.push({ art: 'lesefehler', text: w })
+
+  if (quellen.verwaisteDateien.length) {
+    abgleich.push({
+      art: 'hinweis',
+      text: `${quellen.verwaisteDateien.length} PDF(s) in sources/ stehen in keinem Register — sie wurden noch nicht gesichtet.`,
+      aktion: 'scan-quellen',
+    })
+  }
+  if (quellen.fehlendeDateien.length) {
+    abgleich.push({
+      art: 'warnung',
+      text: `${quellen.fehlendeDateien.length} Registereintrag/-eintraege verweisen auf Dateien, die nicht in sources/ liegen: ${quellen.fehlendeDateien
+        .map((f) => f.datei || f.key)
+        .join(', ')}.`,
+    })
+  }
+  if (quellen.citableOhneDatei.length) {
+    abgleich.push({
+      art: 'fehler',
+      text: `Zitierfaehig (CITABLE), aber die Datei fehlt: ${quellen.citableOhneDatei
+        .map((f) => f.key || f.datei)
+        .join(', ')}. Nach dem Zitations-Gesetz darf eine Quelle ohne Datei nie CITABLE sein.`,
+    })
+  }
+
+  // Kapiteltabelle vs. tatsaechliche Dateien
+  const geschriebeneNummern = new Set(kapitelDateien.map((k) => k.nummer).filter((n) => n !== null))
+  for (const z of status.kapitel) {
+    const nr = Number(/(\d+)/.exec(z.kapitel)?.[1])
+    const behauptetGeschrieben = z.geschrieben && !['—', '-', ''].includes(z.geschrieben)
+    if (behauptetGeschrieben && Number.isFinite(nr) && !geschriebeneNummern.has(nr)) {
+      abgleich.push({
+        art: 'warnung',
+        text: `status.md fuehrt Kapitel ${nr} als geschrieben, aber in chapters/ liegt keine passende Datei. Vermutlich brach ein Lauf ab, bevor er die Datei anlegte.`,
+      })
+    }
+  }
+
+  return {
+    status,
+    quellen,
+    claims,
+    kapitelDateien,
+    gliederung,
+    reviews,
+    plaene,
+    builds,
+    setup,
+    abgleich,
+    projektPfad: rel(PROJEKT),
+  }
+}
+
+/** Eine Datei unterhalb von projekt/ lesen — mit Zaun gegen Pfad-Ausbrueche. */
+export async function readProjektDatei(relativerPfad) {
+  const ziel = path.resolve(REPO, relativerPfad)
+  const erlaubt = path.resolve(PROJEKT)
+  const r = path.relative(erlaubt, ziel)
+  if (r === '..' || r.startsWith('..' + path.sep) || path.isAbsolute(r)) {
+    throw new Error(`Ausserhalb von projekt/: ${relativerPfad}`)
+  }
+  const text = await readText(ziel)
+  if (text === null) throw new Error(`Datei nicht gefunden: ${relativerPfad}`)
+  return text
+}

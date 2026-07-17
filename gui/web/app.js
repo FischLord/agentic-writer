@@ -1,0 +1,573 @@
+/**
+ * Cockpit-Client. Haelt eine WebSocket-Verbindung, rendert den Projektzustand und streamt den
+ * Live-Verlauf des aktiven Laufs. Ziel: alles ueber diese Oberflaeche steuerbar, Fortschritt live
+ * sichtbar — ohne je ins Dateisystem zu muessen.
+ */
+
+const $ = (id) => document.getElementById(id)
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (text != null) e.textContent = text
+  return e
+}
+
+let zustand = null // { projekt, runs }
+let aktiverRun = null // Lauf, der laeuft oder an einem Tor wartet
+let sitzungTokens = { input: 0, output: 0 }
+
+// ---------------------------------------------------------------- WebSocket
+
+let ws = null
+function verbinde() {
+  ws = new WebSocket(`ws://${location.host}/ws`)
+  ws.onopen = () => $('verbindung').hidden = true
+  ws.onclose = () => {
+    $('verbindung').hidden = false
+    setTimeout(verbinde, 1500)
+  }
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data)
+    if (m.kanal === 'zustand') {
+      zustand = { projekt: m.projekt, runs: m.runs }
+      renderAlles()
+    } else if (m.kanal === 'lauf') {
+      verarbeiteLaufEreignis(m)
+    }
+  }
+}
+
+async function api(pfad, body) {
+  const opt = body
+    ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+    : {}
+  const r = await fetch(pfad, opt)
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.fehler || `Fehler ${r.status}`)
+  return j
+}
+
+// ---------------------------------------------------------------- Rendern: Cockpit
+
+function renderAlles() {
+  if (!zustand) return
+  const p = zustand.projekt
+  aktiverRun = zustand.runs.find(
+    (r) => r.zustand === 'LAEUFT' || r.zustand === 'WARTET_AUF_TOR',
+  ) || null
+
+  renderKopf(p)
+  renderAbgleich(p.abgleich)
+  renderNaechsterSchritt(p)
+  renderTore(p.status.tore)
+  renderSetup(p.setup, p.status)
+  renderKapitel(p)
+  renderQuellen(p.quellen)
+  renderDokumente(p.builds)
+  renderBuehne()
+}
+
+function renderKopf(p) {
+  const phaseText = {
+    SETUP: 'Einrichtung', FRAGE: 'Forschungsfrage', GLIEDERUNG: 'Gliederung',
+    RECHERCHE: 'Recherche', KAPITEL: 'Kapitel schreiben', ABSCHLUSS: 'Abschluss',
+  }
+  const ph = p.status.phase
+  $('kopf-phase').textContent = ph
+    ? `Phase: ${phaseText[ph] || ph}`
+    : 'Phase: unklar (status.md nicht lesbar)'
+}
+
+function renderAbgleich(abgleich) {
+  const box = $('abgleich')
+  box.innerHTML = ''
+  if (!abgleich || !abgleich.length) {
+    box.hidden = true
+    return
+  }
+  box.hidden = false
+  const marken = { fehler: '⚠ Problem', warnung: '⚠ Achtung', hinweis: 'ℹ Hinweis', lesefehler: 'ℹ Hinweis' }
+  for (const a of abgleich) {
+    const z = el('div', `abgleich-zeile ${a.art}`)
+    z.append(el('span', 'marke', marken[a.art] || 'ℹ'))
+    const t = el('span', null, a.text)
+    z.append(t)
+    if (a.aktion) {
+      const btn = el('button', 'tat', 'Jetzt sichten')
+      btn.onclick = () => aktion({ was: 'scan-quellen' })
+      z.append(btn)
+    }
+    box.append(z)
+  }
+}
+
+/**
+ * "Was ist als Naechstes dran?" — die wichtigste Karte fuer Nicht-Informatiker. Leitet den Nutzer
+ * durch den Workflow, damit er nie ueberlegen muss, welchen Knopf er als Naechstes braucht.
+ */
+function renderNaechsterSchritt(p) {
+  const txt = $('naechster-schritt-text')
+  const knopfBox = $('naechster-schritt-knopf')
+  knopfBox.innerHTML = ''
+
+  if (aktiverRun) {
+    txt.textContent =
+      aktiverRun.zustand === 'WARTET_AUF_TOR'
+        ? `„${aktiverRun.titel}" wartet auf deine Entscheidung — sieh in der Mitte nach.`
+        : `„${aktiverRun.titel}" läuft gerade. Du kannst live zusehen.`
+    return
+  }
+
+  const s = p.setup
+  const tore = Object.fromEntries(p.status.tore.map((t) => [t.nummer, t.freigegeben]))
+  let empf = null
+
+  if (!s.vorgaben) empf = { text: 'Lege den Leitfaden deiner Hochschule ab und lass die Vorgaben einlesen.', was: 'vorgaben', label: 'Vorgaben einlesen', braucht: 'leitfaden' }
+  else if (!s.stilprofil) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', was: 'stilprofil', label: 'Stilprofil erstellen', braucht: 'stil' }
+  else if (!tore[1]) empf = { text: 'Als Erstes: deine Forschungsfrage. Erst die Frage, dann die Struktur.', was: 'forschungsfrage', label: 'Forschungsfrage beginnen', overlay: 'thema' }
+  else if (!tore[2]) empf = { text: 'Die Frage steht. Jetzt die grobe Gliederung entwerfen.', was: 'gliederung', label: 'Gliederung entwerfen' }
+  else if (p.quellen.anzahlDateien === 0) empf = { text: 'Lade jetzt echte PDFs zu deinem Thema hoch (rechts) und sichte sie.', was: null, label: null }
+  else if (p.quellen.verwaisteDateien.length) empf = { text: `${p.quellen.verwaisteDateien.length} neue PDF(s) warten auf die Sichtung.`, was: 'scan-quellen', label: 'Quellen sichten' }
+  else if (p.quellen.citable === 0) empf = { text: 'Prüfe die gesichteten Quellen auf Zitierfähigkeit.', was: 'pruefe-quellen', label: 'Quellen prüfen' }
+  else {
+    const naechstesKapitel = naechstesOffenesKapitel(p)
+    if (naechstesKapitel) empf = { text: `Bereit für Kapitel ${naechstesKapitel}. Der Planer legt zuerst einen Argumentationsplan vor (TOR 3).`, was: 'kapitel', nummer: naechstesKapitel, label: `Kapitel ${naechstesKapitel} beginnen` }
+    else empf = { text: 'Alle Kapitel freigegeben. Einleitung und Fazit zuletzt, dann die Endfassung bauen.', was: 'build-final', label: 'Endfassung bauen' }
+  }
+
+  txt.textContent = p.status.naechsterSchritt || empf.text
+  if (empf.label) {
+    const btn = el('button', 'knopf knopf-primaer', empf.label)
+    btn.onclick = () => {
+      if (empf.overlay === 'thema') return oeffneThema()
+      if (empf.braucht === 'leitfaden') return $('naechster-schritt-karte').scrollIntoView()
+      aktion({ was: empf.was, nummer: empf.nummer })
+    }
+    knopfBox.append(btn)
+  }
+}
+
+function naechstesOffenesKapitel(p) {
+  const soll = p.gliederung.kapitel.map((k) => k.nummer).filter(Boolean).sort((a, b) => a - b)
+  if (!soll.length) return null
+  const freigegeben = new Set(
+    p.status.kapitel
+      .filter((k) => k.freigegeben && !['—', '-', ''].includes(k.freigegeben))
+      .map((k) => Number(/(\d+)/.exec(k.kapitel)?.[1]))
+      .filter(Number.isFinite),
+  )
+  return soll.find((n) => !freigegeben.has(n)) || null
+}
+
+function renderTore(tore) {
+  const ol = $('tore')
+  ol.innerHTML = ''
+  const namen = { 1: 'Forschungsfrage', 2: 'Gliederung', 3: 'Argumentationspläne', 4: 'Kapitelfreigaben' }
+  for (let n = 1; n <= 4; n++) {
+    const t = tore.find((x) => x.nummer === n) || { nummer: n, freigegeben: false }
+    const wartet = aktiverRun && aktiverRun.tor === n && aktiverRun.zustand === 'WARTET_AUF_TOR'
+    const li = el('li', t.freigegeben ? 'frei' : wartet ? 'wartet' : '')
+    li.append(el('span', 'marke', t.freigegeben ? '✓' : String(n)))
+    li.append(el('span', 'tor-text', `TOR ${n} — ${namen[n]}`))
+    if (t.datum) li.append(el('span', 'tor-datum', t.datum))
+    else if (wartet) li.append(el('span', 'tor-datum', 'wartet auf dich'))
+    ol.append(li)
+  }
+}
+
+function renderSetup(setup, status) {
+  const ul = $('setup')
+  ul.innerHTML = ''
+  const punkte = [
+    { key: 'vorgaben', text: 'Hochschul-Vorgaben eingelesen', was: 'vorgaben', label: 'Einlesen' },
+    { key: 'csl', text: 'Zitierstil (CSL) hinterlegt', upload: 'csl' },
+    { key: 'stilprofil', text: 'Stilprofil erstellt', was: 'stilprofil', label: 'Erstellen' },
+  ]
+  const alleFertig = punkte.every((p) => setup[p.key])
+  $('setup-karte').style.display = alleFertig && status.phase !== 'SETUP' ? 'none' : ''
+  for (const p of punkte) {
+    const erledigt = !!setup[p.key]
+    const li = el('li', erledigt ? 'erledigt' : 'offen')
+    li.append(el('span', 'haken', erledigt ? '✓' : '○'))
+    li.append(el('span', null, p.text))
+    if (!erledigt) {
+      if (p.was) {
+        const btn = el('button', 'tat', p.label)
+        btn.onclick = () => aktion({ was: p.was })
+        li.append(btn)
+      } else if (p.upload) {
+        const label = el('label', 'tat', 'Hochladen')
+        const inp = el('input')
+        inp.type = 'file'
+        inp.accept = '.csl'
+        inp.hidden = true
+        inp.onchange = () => ladeHoch(p.upload, inp.files)
+        label.append(inp)
+        li.append(label)
+      }
+    }
+    ul.append(li)
+  }
+}
+
+function renderKapitel(p) {
+  const box = $('kapitel-liste')
+  box.innerHTML = ''
+  const soll = p.gliederung.kapitel
+  if (!soll.length) {
+    box.append(el('p', 'kapitel-meta', 'Erscheint, sobald die Gliederung freigegeben ist.'))
+    return
+  }
+  const dateien = new Map(p.kapitelDateien.map((k) => [k.nummer, k]))
+  const statusZeilen = new Map(
+    p.status.kapitel.map((k) => [Number(/(\d+)/.exec(k.kapitel)?.[1]), k]),
+  )
+  for (const k of soll) {
+    const datei = dateien.get(k.nummer)
+    const sz = statusZeilen.get(k.nummer) || {}
+    const zeile = el('div', 'kapitel-zeile')
+    zeile.append(el('span', 'kapitel-nr', String(k.nummer)))
+    const info = el('div', 'kapitel-info')
+    info.append(el('div', 'kapitel-titel', k.titel))
+    const meta = datei
+      ? `${datei.woerter} Wörter · ${datei.anker.length} Belege`
+      : sz.claimPlan && !['—', '-', ''].includes(sz.claimPlan)
+        ? 'Plan liegt vor'
+        : 'noch nicht begonnen'
+    info.append(el('div', 'kapitel-meta', meta))
+    zeile.append(info)
+    // Vier Punkte = Plan / geschrieben / geprüft / freigegeben
+    const punkte = el('div', 'kapitel-punkte')
+    const an = (v) => v && !['—', '-', ''].includes(v)
+    ;[an(sz.claimPlan), !!datei, an(sz.geprueft), an(sz.freigegeben)].forEach((on) =>
+      punkte.append(el('span', 'punkt' + (on ? ' an' : ''))),
+    )
+    zeile.append(punkte)
+    if (datei) {
+      const btn = el('button', 'kapitel-knopf', 'Ansehen')
+      btn.onclick = () => zeigeDatei(datei.pfad, `Kapitel ${k.nummer} — ${k.titel}`)
+      zeile.append(btn)
+    } else if (!aktiverRun) {
+      const btn = el('button', 'kapitel-knopf', 'Beginnen')
+      btn.onclick = () => aktion({ was: 'kapitel', nummer: k.nummer })
+      zeile.append(btn)
+    }
+    box.append(zeile)
+  }
+}
+
+function renderQuellen(q) {
+  const ampel = $('quellen-ampel')
+  ampel.innerHTML = ''
+  const werte = [
+    { label: 'PDFs', v: q.anzahlDateien },
+    { label: 'gesichtet', v: q.anzahlRegister },
+    { label: 'zitierfähig', v: q.citable, cls: 'citable' },
+  ]
+  for (const w of werte) {
+    const e = el('div', `ampel-wert ${w.cls || ''}`)
+    e.innerHTML = `<strong>${w.v}</strong> ${w.label}`
+    ampel.append(e)
+  }
+  const liste = $('quellen-liste')
+  liste.innerHTML = ''
+  if (!q.register.length && !q.dateien.length) {
+    liste.append(el('p', 'kapitel-meta', 'Noch keine Quellen. Lade oben PDFs hoch.'))
+    return
+  }
+  // Register-Einträge
+  for (const r of q.register) {
+    const z = el('li', 'quelle-zeile')
+    z.append(el('div', 'quelle-titel', r.titel || r.key || r.datei || '(ohne Titel)'))
+    const meta = el('div', 'quelle-meta')
+    const marke = el('span', `status-marke status-${r.status || 'NEU'}`, r.status || 'NEU')
+    meta.append(marke)
+    if (r.autor) meta.append(el('span', null, `${r.autor}${r.jahr ? ' ' + r.jahr : ''}`))
+    if (!r.dateiVorhanden && r.datei) meta.append(el('span', 'quelle-warnung', '· Datei fehlt!'))
+    z.append(meta)
+    liste.append(z)
+  }
+  // Verwaiste PDFs (noch nicht im Register)
+  for (const d of q.verwaisteDateien) {
+    const z = el('li', 'quelle-zeile')
+    z.append(el('div', 'quelle-titel', d))
+    const meta = el('div', 'quelle-meta')
+    meta.append(el('span', 'status-marke status-NEU', 'neu'))
+    meta.append(el('span', null, 'noch nicht gesichtet'))
+    z.append(meta)
+    liste.append(z)
+  }
+}
+
+function renderDokumente(builds) {
+  const box = $('dokumente-liste')
+  box.innerHTML = ''
+  if (!builds.length) {
+    box.append(el('p', 'kapitel-meta', 'Noch kein Word-Dokument. Mit „Vorschau" erzeugst du eins zum Ansehen.'))
+  } else {
+    for (const b of builds) {
+      const z = el('div', 'dok-zeile')
+      z.append(el('span', null, b.datei))
+      const a = el('a', null, 'Öffnen')
+      a.href = `/download/${encodeURIComponent(b.datei)}`
+      z.append(a)
+      box.append(z)
+    }
+  }
+  const p = zustand.projekt
+  const kann = p.setup.vorgaben && p.kapitelDateien.length > 0
+  if (kann && !aktiverRun) {
+    const btn = el('button', 'knopf knopf-sekundaer', 'Vorschau erzeugen')
+    btn.style.marginTop = '0.6rem'
+    btn.onclick = () => aktion({ was: 'preview' })
+    box.append(btn)
+  }
+}
+
+// ---------------------------------------------------------------- Bühne & Live-Stream
+
+const verlaufPuffer = [] // { art, ... } des aktiven Laufs
+function renderBuehne() {
+  const leer = $('buehne-leer')
+  const torBox = $('tor-box')
+  const chatZeile = $('chat-zeile')
+  const status = $('buehne-status')
+
+  if (!aktiverRun) {
+    $('buehne-titel').textContent = 'Bereit'
+    status.innerHTML = ''
+    if (!verlaufPuffer.length) leer.hidden = false
+    torBox.hidden = true
+    chatZeile.hidden = true
+    return
+  }
+
+  leer.hidden = true
+  $('buehne-titel').textContent = aktiverRun.titel
+
+  if (aktiverRun.zustand === 'WARTET_AUF_TOR') {
+    status.innerHTML = ''
+    zeigeTor(aktiverRun)
+  } else {
+    status.innerHTML = '<span class="puls"></span> arbeitet …'
+    torBox.hidden = true
+    chatZeile.hidden = true
+  }
+}
+
+function zeigeTor(run) {
+  const torBox = $('tor-box')
+  torBox.hidden = false
+  const istZahl = typeof run.tor === 'number'
+  $('tor-marke').textContent = istZahl ? `TOR ${run.tor}` : 'Sichtung'
+  $('tor-frage').textContent = run.torFrage || 'Bitte prüfen und entscheiden.'
+
+  // Dokumente zum Tor anbieten (Plan, Kapitel, Reviews)
+  const docs = $('tor-dokumente')
+  docs.innerHTML = ''
+  for (const d of dokumenteFuerTor(run)) {
+    const b = el('button', 'tor-doc', d.label)
+    b.onclick = () => zeigeDatei(d.pfad, d.label)
+    docs.append(b)
+  }
+
+  $('tor-frei').textContent = run.tor === 'sichtung' ? 'Bestätigen' : 'Freigeben und weiter'
+  $('tor-frei').onclick = () => torEntscheidung(run.id, true)
+  $('tor-ablehnen').onclick = () => torEntscheidung(run.id, false)
+  $('tor-besprechen').onclick = () => {
+    $('chat-zeile').hidden = false
+    $('chat-eingabe').focus()
+  }
+  $('chat-senden').onclick = () => sendeNachricht(run.id)
+}
+
+function dokumenteFuerTor(run) {
+  const p = zustand.projekt
+  const out = []
+  if (run.tor === 3 && run.kapitel) {
+    const plan = p.plaene.find((x) => x.kapitel === run.kapitel)
+    if (plan) out.push({ label: 'Argumentationsplan ansehen', pfad: plan.pfad })
+  }
+  if ((run.tor === 4 || run.tor === 3) && run.kapitel) {
+    const kap = p.kapitelDateien.find((x) => x.nummer === run.kapitel)
+    if (kap) out.push({ label: `Kapitel ${run.kapitel} ansehen`, pfad: kap.pfad })
+    for (const r of p.reviews.filter((x) => x.kapitel === run.kapitel)) {
+      out.push({ label: `Prüfbericht: ${r.rolle}`, pfad: r.pfad })
+    }
+  }
+  if (run.tor === 1) out.push({ label: 'Forschungsfrage ansehen', pfad: 'projekt/planning/forschungsfrage.md' })
+  if (run.tor === 2) out.push({ label: 'Gliederung ansehen', pfad: 'projekt/outline/gliederung.md' })
+  if (run.tor === 'sichtung') {
+    out.push({ label: 'Quellen-Register ansehen', pfad: 'projekt/research/quellen-register.csv' })
+    out.push({ label: 'Quellen-Landkarte ansehen', pfad: 'projekt/research/quellen-landkarte.md' })
+  }
+  return out
+}
+
+function verarbeiteLaufEreignis(m) {
+  // Nur Ereignisse des aktiven Laufs in die Bühne rendern.
+  if (m.art === 'init') {
+    return // session-Metadaten, nicht anzeigen
+  }
+  if (m.art === 'usage') {
+    sitzungTokens.input += m.input || 0
+    sitzungTokens.output += m.output || 0
+    renderKosten()
+    return
+  }
+  if (['lauf_ende', 'abgebrochen', 'tor_entschieden'].includes(m.art)) {
+    if (m.art === 'tor_entschieden') verlaufPuffer.length = 0
+    return
+  }
+
+  const verlauf = $('verlauf')
+  let zeile = null
+  if (m.art === 'text') {
+    zeile = el('div', 'v-zeile v-text', m.text)
+  } else if (m.art === 'fortschritt') {
+    zeile = el('div', 'v-zeile v-fortschritt')
+    if (m.subagent) zeile.append(el('span', 'agent', m.subagent))
+    zeile.append(el('span', null, m.text))
+  } else if (m.art === 'werkzeug') {
+    const label = werkzeugLabel(m)
+    if (label) zeile = el('div', 'v-zeile v-werkzeug', label)
+  } else if (m.art === 'werkzeug_ergebnis' && m.fehler) {
+    zeile = el('div', 'v-zeile v-verstoss', `⚠ Abgelehnt: ${(m.text || '').slice(0, 160)}`)
+  } else if (m.art === 'ende') {
+    zeile = el('div', 'v-zeile v-ende' + (m.fehler ? ' fehler' : ''))
+    const teile = []
+    if (m.kostenUsd != null) teile.push(`≈ ${m.kostenUsd.toFixed(2)} $`)
+    if (m.turns != null) teile.push(`${m.turns} Schritte`)
+    if (m.dauerMs != null) teile.push(`${Math.round(m.dauerMs / 1000)} s`)
+    zeile.append(el('span', null, m.fehler ? '✕ Mit Fehler beendet' : '✓ Schritt fertig'))
+    if (teile.length) zeile.append(el('span', null, teile.join(' · ')))
+  } else if (m.art === 'fehler') {
+    zeile = el('div', 'v-zeile v-verstoss', `Fehler: ${m.text}`)
+  }
+  if (zeile) {
+    verlaufPuffer.push(m)
+    verlauf.append(zeile)
+    verlauf.scrollTop = verlauf.scrollHeight
+  }
+}
+
+function werkzeugLabel(m) {
+  const namen = {
+    Read: 'liest', Write: 'schreibt', Edit: 'ändert', Glob: 'sucht Dateien',
+    Grep: 'durchsucht', Bash: 'führt aus', Task: 'startet Agent', Skill: 'Skill',
+  }
+  const verb = namen[m.name]
+  if (!verb) return null
+  if (m.name === 'Task') return `↳ startet ${m.subagentType || 'Agent'}: ${m.input || ''}`
+  return `${verb} ${m.input || ''}`.trim()
+}
+
+function renderKosten() {
+  const t = sitzungTokens.input + sitzungTokens.output
+  $('kosten').textContent = t ? `${(t / 1000).toFixed(0)}k Token diese Sitzung` : ''
+}
+
+// ---------------------------------------------------------------- Aktionen
+
+let aktionLaeuft = false
+async function aktion(body) {
+  if (aktionLaeuft) return
+  aktionLaeuft = true
+  verlaufPuffer.length = 0
+  $('verlauf').innerHTML = ''
+  try {
+    await api('/api/aktion', body)
+  } catch (e) {
+    alert(e.message)
+  } finally {
+    aktionLaeuft = false
+  }
+}
+
+async function torEntscheidung(runId, freigegeben) {
+  const kommentar = $('tor-kommentar').value.trim()
+  $('tor-kommentar').value = ''
+  $('tor-box').hidden = true
+  try {
+    await api('/api/tor', { runId, freigegeben, kommentar })
+  } catch (e) {
+    alert(e.message)
+  }
+}
+
+async function sendeNachricht(runId) {
+  const text = $('chat-eingabe').value.trim()
+  if (!text) return
+  $('chat-eingabe').value = ''
+  try {
+    await api('/api/nachricht', { runId, text })
+  } catch (e) {
+    alert(e.message)
+  }
+}
+
+// ---------------------------------------------------------------- Uploads
+
+async function ladeHoch(kind, files) {
+  if (!files || !files.length) return
+  const fd = new FormData()
+  for (const f of files) fd.append('datei', f)
+  try {
+    const r = await fetch(`/api/upload?kind=${kind}`, { method: 'POST', body: fd })
+    const j = await r.json()
+    if (!r.ok) throw new Error(j.fehler)
+  } catch (e) {
+    alert('Upload fehlgeschlagen: ' + e.message)
+  }
+}
+
+$('upload-quelle').onchange = (e) => ladeHoch('quelle', e.target.files)
+
+// ---------------------------------------------------------------- Datei-Ansicht
+
+async function zeigeDatei(pfad, titel) {
+  try {
+    const j = await api(`/api/datei?pfad=${encodeURIComponent(pfad)}`)
+    $('datei-titel').textContent = titel || pfad
+    // Claim-Anker sind fuer den Menschen unsichtbar — im Viewer dezent zeigen, nicht verbergen.
+    $('datei-inhalt').textContent = j.text
+    $('datei-overlay').hidden = false
+  } catch (e) {
+    alert(e.message)
+  }
+}
+$('datei-schliessen').onclick = () => ($('datei-overlay').hidden = true)
+$('datei-overlay').onclick = (e) => {
+  if (e.target === $('datei-overlay')) $('datei-overlay').hidden = true
+}
+
+// ---------------------------------------------------------------- Thema-Overlay
+
+function oeffneThema() {
+  $('thema-overlay').hidden = false
+  $('thema-eingabe').focus()
+}
+$('thema-schliessen').onclick = () => ($('thema-overlay').hidden = true)
+$('thema-start').onclick = () => {
+  const thema = $('thema-eingabe').value.trim()
+  if (!thema) return
+  $('thema-overlay').hidden = true
+  $('thema-eingabe').value = ''
+  aktion({ was: 'forschungsfrage', thema })
+}
+
+// ---------------------------------------------------------------- Theme
+
+const themeSchalter = $('theme-schalter')
+const gespeichert = localStorage.getItem('theme')
+if (gespeichert) document.documentElement.dataset.theme = gespeichert
+themeSchalter.onclick = () => {
+  const jetzt = document.documentElement.dataset.theme
+  const neu = jetzt === 'dark' ? 'light' : jetzt === 'light' ? 'dark' : 'dark'
+  document.documentElement.dataset.theme = neu
+  localStorage.setItem('theme', neu)
+}
+
+// ---------------------------------------------------------------- Start
+
+verbinde()

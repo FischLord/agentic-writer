@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Schreibsystem — Cockpit</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <div id="verbindung" class="verbindung getrennt" hidden>
+      Keine Verbindung zum Server. Läuft <code>npm start</code> noch?
+    </div>
+
+    <header class="kopf">
+      <div class="kopf-titel">
+        <h1>Deine wissenschaftliche Arbeit</h1>
+        <p id="kopf-phase" class="kopf-phase">…</p>
+      </div>
+      <div class="kopf-rechts">
+        <span id="kosten" class="kosten" title="Verbrauchte Token in dieser Sitzung"></span>
+        <button id="theme-schalter" class="icon-knopf" title="Hell/Dunkel umschalten" aria-label="Hell/Dunkel umschalten">◐</button>
+      </div>
+    </header>
+
+    <!-- Diskrepanz-Banner: was am Dateisystem nicht zum Status passt -->
+    <div id="abgleich" class="abgleich" hidden></div>
+
+    <main class="spalten">
+      <!-- LINKS: wo stehe ich, was ist als Nächstes dran -->
+      <section class="spalte cockpit" aria-label="Fortschritt">
+        <div class="karte naechster-schritt" id="naechster-schritt-karte">
+          <h2>Was ist als Nächstes dran?</h2>
+          <p id="naechster-schritt-text">…</p>
+          <div id="naechster-schritt-knopf"></div>
+        </div>
+
+        <div class="karte">
+          <h2>Die vier Tore</h2>
+          <ol id="tore" class="tore"></ol>
+        </div>
+
+        <div class="karte" id="setup-karte">
+          <h2>Einrichtung</h2>
+          <ul id="setup" class="checkliste"></ul>
+        </div>
+
+        <div class="karte">
+          <h2>Kapitel</h2>
+          <div id="kapitel-liste" class="kapitel-liste"></div>
+        </div>
+      </section>
+
+      <!-- MITTE: der aktive Vorgang, Chat, Tor-Freigabe -->
+      <section class="spalte buehne" aria-label="Aktiver Vorgang">
+        <div class="karte buehne-karte">
+          <div class="buehne-kopf">
+            <h2 id="buehne-titel">Bereit</h2>
+            <div id="buehne-status" class="buehne-status"></div>
+          </div>
+
+          <!-- Tor-Entscheidung: erscheint, wenn ein Lauf an einem Tor wartet -->
+          <div id="tor-box" class="tor-box" hidden>
+            <div class="tor-marke" id="tor-marke">TOR</div>
+            <p id="tor-frage" class="tor-frage"></p>
+            <div id="tor-dokumente" class="tor-dokumente"></div>
+            <textarea id="tor-kommentar" class="tor-kommentar" placeholder="Optionale Anmerkung — z. B. was geändert werden soll"></textarea>
+            <div class="tor-knoepfe">
+              <button id="tor-frei" class="knopf knopf-primaer">Freigeben und weiter</button>
+              <button id="tor-ablehnen" class="knopf knopf-sekundaer">Änderungen anfordern</button>
+              <button id="tor-besprechen" class="knopf knopf-still">Ich will das besprechen</button>
+            </div>
+          </div>
+
+          <!-- Live-Verlauf des Laufs -->
+          <div id="verlauf" class="verlauf" aria-live="polite"></div>
+
+          <!-- Freie Nachricht (Chat-Ausweg an den Toren) -->
+          <div id="chat-zeile" class="chat-zeile" hidden>
+            <textarea id="chat-eingabe" class="chat-eingabe" rows="2" placeholder="Schreib in eigenen Worten…"></textarea>
+            <button id="chat-senden" class="knopf knopf-primaer">Senden</button>
+          </div>
+
+          <div id="buehne-leer" class="buehne-leer">
+            <p>Hier siehst du live, was das System gerade tut. Starte links einen Schritt.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- RECHTS: Quellen -->
+      <section class="spalte quellen" aria-label="Quellen">
+        <div class="karte">
+          <div class="quellen-kopf">
+            <h2>Quellen</h2>
+            <label class="upload-knopf" title="PDFs hier ablegen oder auswählen">
+              + PDF
+              <input type="file" id="upload-quelle" accept=".pdf" multiple hidden />
+            </label>
+          </div>
+          <div id="quellen-ampel" class="quellen-ampel"></div>
+          <ul id="quellen-liste" class="quellen-liste"></ul>
+        </div>
+
+        <div class="karte" id="dokumente-karte">
+          <h2>Dokumente</h2>
+          <div id="dokumente-liste" class="dokumente-liste"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Datei-Ansicht (Overlay statt Filesystem-Ausflug) -->
+    <div id="datei-overlay" class="overlay" hidden>
+      <div class="overlay-box">
+        <div class="overlay-kopf">
+          <h3 id="datei-titel"></h3>
+          <button id="datei-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <pre id="datei-inhalt" class="datei-inhalt"></pre>
+      </div>
+    </div>
+
+    <!-- Themen-Eingabe (Forschungsfrage) -->
+    <div id="thema-overlay" class="overlay" hidden>
+      <div class="overlay-box klein">
+        <div class="overlay-kopf">
+          <h3>Womit fängt deine Arbeit an?</h3>
+          <button id="thema-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <p class="overlay-hilfe">Nenne dein Thema in einem Satz. Das System schlägt dir daraus eine Forschungsfrage vor — die schärfst du dann gemeinsam.</p>
+        <textarea id="thema-eingabe" class="tor-kommentar" rows="3" placeholder="Mein Thema ist …"></textarea>
+        <div class="tor-knoepfe">
+          <button id="thema-start" class="knopf knopf-primaer">Vorschlag erarbeiten</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="app.js" type="module"></script>
+  </body>
+</html>

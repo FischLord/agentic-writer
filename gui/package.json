@@ -1,0 +1,20 @@
+{
+  "name": "agentic-writer-gui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lokale Weboberflaeche fuer das agentische Schreibsystem",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "test": "node --test server/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.212",
+    "busboy": "^1.6.0",
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}
