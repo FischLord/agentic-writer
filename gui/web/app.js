@@ -607,6 +607,40 @@ async function ladeHoch(kind, files) {
 
 $('upload-quelle').onchange = (e) => ladeHoch('quelle', e.target.files)
 
+// ---------------------------------------------------------------- Overlays (echte Dialoge)
+
+let fokusVorOverlay = null
+function oeffneOverlay(id, fokusZiel) {
+  fokusVorOverlay = document.activeElement
+  $(id).hidden = false
+  const ziel = fokusZiel ? $(fokusZiel) : $(id).querySelector('button, [href], input, textarea')
+  if (ziel) ziel.focus()
+}
+function schliesseOverlay(id) {
+  $(id).hidden = true
+  if (fokusVorOverlay && fokusVorOverlay.focus) fokusVorOverlay.focus()
+}
+
+// Fokus-Fang: Tab innerhalb des offenen Overlays halten.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab') return
+  const offen = ['datei-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
+    .map((id) => $(id))
+    .find((o) => !o.hidden)
+  if (!offen) return
+  const fokussierbar = offen.querySelectorAll('button, [href], input, textarea, [tabindex]:not([tabindex="-1"])')
+  if (!fokussierbar.length) return
+  const erster = fokussierbar[0]
+  const letzter = fokussierbar[fokussierbar.length - 1]
+  if (e.shiftKey && document.activeElement === erster) {
+    e.preventDefault()
+    letzter.focus()
+  } else if (!e.shiftKey && document.activeElement === letzter) {
+    e.preventDefault()
+    erster.focus()
+  }
+})
+
 // ---------------------------------------------------------------- Datei-Ansicht
 
 async function zeigeDatei(pfad, titel) {
@@ -615,27 +649,29 @@ async function zeigeDatei(pfad, titel) {
     $('datei-titel').textContent = titel || pfad
     // Claim-Anker sind fuer den Menschen unsichtbar — im Viewer dezent zeigen, nicht verbergen.
     $('datei-inhalt').textContent = j.text
-    $('datei-overlay').hidden = false
+    oeffneOverlay('datei-overlay', 'datei-schliessen')
   } catch (e) {
     alert(e.message)
   }
 }
-$('datei-schliessen').onclick = () => ($('datei-overlay').hidden = true)
+$('datei-schliessen').onclick = () => schliesseOverlay('datei-overlay')
 $('datei-overlay').onclick = (e) => {
-  if (e.target === $('datei-overlay')) $('datei-overlay').hidden = true
+  if (e.target === $('datei-overlay')) schliesseOverlay('datei-overlay')
 }
 
 // ---------------------------------------------------------------- Thema-Overlay
 
 function oeffneThema() {
-  $('thema-overlay').hidden = false
-  $('thema-eingabe').focus()
+  oeffneOverlay('thema-overlay', 'thema-eingabe')
 }
-$('thema-schliessen').onclick = () => ($('thema-overlay').hidden = true)
+$('thema-schliessen').onclick = () => schliesseOverlay('thema-overlay')
+$('thema-overlay').onclick = (e) => {
+  if (e.target === $('thema-overlay')) schliesseOverlay('thema-overlay')
+}
 $('thema-start').onclick = () => {
   const thema = $('thema-eingabe').value.trim()
   if (!thema) return
-  $('thema-overlay').hidden = true
+  schliesseOverlay('thema-overlay')
   $('thema-eingabe').value = ''
   aktion({ was: 'forschungsfrage', thema })
 }
@@ -646,28 +682,28 @@ let ueberarbeitenKapitel = null
 function oeffneUeberarbeiten(nummer, titel) {
   ueberarbeitenKapitel = nummer
   $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ' — ' + titel : ''}`
-  $('ueberarbeiten-overlay').hidden = false
-  $('ueberarbeiten-wunsch').focus()
+  oeffneOverlay('ueberarbeiten-overlay', 'ueberarbeiten-wunsch')
 }
-$('ueberarbeiten-schliessen').onclick = () => ($('ueberarbeiten-overlay').hidden = true)
+$('ueberarbeiten-schliessen').onclick = () => schliesseOverlay('ueberarbeiten-overlay')
 $('ueberarbeiten-overlay').onclick = (e) => {
-  if (e.target === $('ueberarbeiten-overlay')) $('ueberarbeiten-overlay').hidden = true
+  if (e.target === $('ueberarbeiten-overlay')) schliesseOverlay('ueberarbeiten-overlay')
 }
 $('ueberarbeiten-start').onclick = () => {
   const wunsch = $('ueberarbeiten-wunsch').value.trim()
   if (!wunsch || ueberarbeitenKapitel == null) return
-  $('ueberarbeiten-overlay').hidden = true
+  schliesseOverlay('ueberarbeiten-overlay')
   $('ueberarbeiten-wunsch').value = ''
   aktion({ was: 'ueberarbeiten', nummer: ueberarbeitenKapitel, wunsch })
 }
 
 // ---------------------------------------------------------------- Tastatur
 
-// Escape schliesst offene Overlays. Enter (ohne Shift) sendet in den kurzen Eingabefeldern.
+// Escape schliesst das offene Overlay (mit Fokus-Rueckgabe). Enter (ohne Shift) sendet in den Feldern.
 const overlays = ['datei-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    for (const id of overlays) $(id).hidden = true
+    const offen = overlays.find((id) => !$(id).hidden)
+    if (offen) schliesseOverlay(offen)
   }
 })
 function enterSendet(feldId, aktion) {

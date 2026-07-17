@@ -14,7 +14,7 @@
     <header class="kopf">
       <div class="kopf-titel">
         <h1>Deine wissenschaftliche Arbeit</h1>
-        <p id="kopf-phase" class="kopf-phase">…</p>
+        <p id="kopf-phase" class="kopf-phase" aria-live="polite">…</p>
       </div>
       <div class="kopf-rechts">
         <span id="kosten" class="kosten" title="Verbrauchte Token in dieser Sitzung"></span>
@@ -59,7 +59,7 @@
           </div>
 
           <!-- Tor-Entscheidung: erscheint, wenn ein Lauf an einem Tor wartet -->
-          <div id="tor-box" class="tor-box" hidden>
+          <div id="tor-box" class="tor-box" role="region" aria-live="assertive" aria-label="Entscheidung erforderlich" hidden>
             <div class="tor-marke" id="tor-marke">TOR</div>
             <p id="tor-frage" class="tor-frage"></p>
             <div id="tor-dokumente" class="tor-dokumente"></div>
@@ -108,7 +108,7 @@
     </main>
 
     <!-- Datei-Ansicht (Overlay statt Filesystem-Ausflug) -->
-    <div id="datei-overlay" class="overlay" hidden>
+    <div id="datei-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="datei-titel" hidden>
       <div class="overlay-box">
         <div class="overlay-kopf">
           <h3 id="datei-titel"></h3>
@@ -119,7 +119,7 @@
     </div>
 
     <!-- Kapitel überarbeiten -->
-    <div id="ueberarbeiten-overlay" class="overlay" hidden>
+    <div id="ueberarbeiten-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="ueberarbeiten-titel" hidden>
       <div class="overlay-box klein">
         <div class="overlay-kopf">
           <h3 id="ueberarbeiten-titel">Kapitel überarbeiten</h3>
@@ -134,7 +134,7 @@
     </div>
 
     <!-- Themen-Eingabe (Forschungsfrage) -->
-    <div id="thema-overlay" class="overlay" hidden>
+    <div id="thema-overlay" class="overlay" role="dialog" aria-modal="true" hidden>
       <div class="overlay-box klein">
         <div class="overlay-kopf">
           <h3>Womit fängt deine Arbeit an?</h3>
