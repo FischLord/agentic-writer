@@ -294,9 +294,17 @@ wss.on('connection', async (ws) => {
   clients.add(ws)
   ws.on('close', () => clients.delete(ws))
   ws.on('error', () => clients.delete(ws))
-  // Beim Verbinden den aktuellen Zustand schicken.
+  // Beim Verbinden: aktueller Zustand + der bisherige Live-Verlauf des aktiven Laufs, damit ein
+  // Reload mitten im Lauf den Verlauf nicht verliert.
   try {
     ws.send(JSON.stringify({ kanal: 'zustand', ...(await zustandKompakt()) }))
+    const aktiv = await runs.aktiverRun()
+    if (aktiv) {
+      const verlauf = engine.verlaufFuer(aktiv.id)
+      if (verlauf.length) {
+        ws.send(JSON.stringify({ kanal: 'verlauf-historie', runId: aktiv.id, ereignisse: verlauf }))
+      }
+    }
   } catch {}
 })
 

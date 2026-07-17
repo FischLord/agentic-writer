@@ -35,6 +35,12 @@ function verbinde() {
       renderAlles()
     } else if (m.kanal === 'lauf') {
       verarbeiteLaufEreignis(m)
+    } else if (m.kanal === 'verlauf-historie') {
+      // Nach (Re)Connect: bisherigen Verlauf des aktiven Laufs nachspielen, damit ein Reload
+      // mitten im Lauf den Live-Verlauf nicht verliert.
+      verlaufPuffer.length = 0
+      $('verlauf').innerHTML = ''
+      for (const ev of m.ereignisse) verarbeiteLaufEreignis({ ...ev, kanal: 'lauf', runId: m.runId })
     }
   }
 }

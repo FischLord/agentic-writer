@@ -36,6 +36,27 @@ export class Engine extends EventEmitter {
     // sonst haelt ein /kapitel-Lauf nach TOR 3 nie an TOR 4 an. Nach Serverneustart sind sie
     // weg (Closures im Speicher) -> weiterPruefer-Fallback greift.
     this.torPruefer = new Map() // runId -> async (run) => ({tor, frage} | null)
+    // Verlaufs-Puffer des zuletzt aktiven Laufs: damit ein Browser-Reload mitten im Lauf den
+    // bisherigen Live-Verlauf wiederbekommt (das Ziel "Fortschritt live sehen" darf ein Reload
+    // nicht zunichtemachen). Nur die Ereignisse EINES Laufs, begrenzt.
+    this.verlauf = { runId: null, ereignisse: [] }
+    // Jedes eigene Ereignis mitschneiden (an die Verlaufs-Historie anhaengen).
+    this.on('ereignis', (runId, ev) => this._merkeVerlauf(runId, ev))
+  }
+
+  _merkeVerlauf(runId, ev) {
+    if (this.verlauf.runId !== runId) {
+      // Neuer Lauf -> Historie zuruecksetzen.
+      this.verlauf = { runId, ereignisse: [] }
+    }
+    // Nur die fuers Cockpit renderbaren Ereignisse; Verlauf begrenzen (Speicher).
+    this.verlauf.ereignisse.push(ev)
+    if (this.verlauf.ereignisse.length > 500) this.verlauf.ereignisse.shift()
+  }
+
+  /** Bisherige Ereignisse des aktuell/zuletzt aktiven Laufs — fuer WS-Reconnect-Nachspielen. */
+  verlaufFuer(runId) {
+    return this.verlauf.runId === runId ? this.verlauf.ereignisse : []
   }
 
   istBeschaeftigt() {
