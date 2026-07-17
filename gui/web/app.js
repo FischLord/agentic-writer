@@ -247,6 +247,11 @@ function renderKapitel(p) {
       const btn = el('button', 'kapitel-knopf', 'Ansehen')
       btn.onclick = () => zeigeDatei(datei.pfad, `Kapitel ${k.nummer} — ${k.titel}`)
       zeile.append(btn)
+      if (!aktiverRun) {
+        const ueb = el('button', 'kapitel-knopf', 'Überarbeiten')
+        ueb.onclick = () => oeffneUeberarbeiten(k.nummer, k.titel)
+        zeile.append(ueb)
+      }
     } else if (!aktiverRun) {
       const btn = el('button', 'kapitel-knopf', 'Beginnen')
       btn.onclick = () => aktion({ was: 'kapitel', nummer: k.nummer })
@@ -555,6 +560,50 @@ $('thema-start').onclick = () => {
   $('thema-eingabe').value = ''
   aktion({ was: 'forschungsfrage', thema })
 }
+
+// ---------------------------------------------------------------- Kapitel überarbeiten
+
+let ueberarbeitenKapitel = null
+function oeffneUeberarbeiten(nummer, titel) {
+  ueberarbeitenKapitel = nummer
+  $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ' — ' + titel : ''}`
+  $('ueberarbeiten-overlay').hidden = false
+  $('ueberarbeiten-wunsch').focus()
+}
+$('ueberarbeiten-schliessen').onclick = () => ($('ueberarbeiten-overlay').hidden = true)
+$('ueberarbeiten-overlay').onclick = (e) => {
+  if (e.target === $('ueberarbeiten-overlay')) $('ueberarbeiten-overlay').hidden = true
+}
+$('ueberarbeiten-start').onclick = () => {
+  const wunsch = $('ueberarbeiten-wunsch').value.trim()
+  if (!wunsch || ueberarbeitenKapitel == null) return
+  $('ueberarbeiten-overlay').hidden = true
+  $('ueberarbeiten-wunsch').value = ''
+  aktion({ was: 'ueberarbeiten', nummer: ueberarbeitenKapitel, wunsch })
+}
+
+// ---------------------------------------------------------------- Tastatur
+
+// Escape schliesst offene Overlays. Enter (ohne Shift) sendet in den kurzen Eingabefeldern.
+const overlays = ['datei-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    for (const id of overlays) $(id).hidden = true
+  }
+})
+function enterSendet(feldId, aktion) {
+  $(feldId).addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      aktion()
+    }
+  })
+}
+enterSendet('thema-eingabe', () => $('thema-start').click())
+enterSendet('ueberarbeiten-wunsch', () => $('ueberarbeiten-start').click())
+enterSendet('chat-eingabe', () => {
+  if (aktiverRun) sendeNachricht(aktiverRun.id)
+})
 
 // ---------------------------------------------------------------- Theme
 

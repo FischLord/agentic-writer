@@ -59,6 +59,18 @@
 
 * { box-sizing: border-box; }
 html { font-size: 16px; }
+
+/* Sichtbarer Fokus fuer alle bedienbaren Elemente — Tastaturbedienung und Klarheit. */
+:focus-visible {
+  outline: 2px solid var(--akzent);
+  outline-offset: 2px;
+}
+textarea:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--akzent);
+  outline-offset: 1px;
+  border-color: var(--akzent);
+}
 body {
   margin: 0;
   font-family: var(--font);
@@ -298,7 +310,14 @@ body {
 .overlay-kopf { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.2rem; border-bottom: 1px solid var(--rand); }
 .overlay-kopf h3 { margin: 0; font-size: 1rem; }
 .overlay-hilfe { padding: 0 1.2rem; color: var(--text-leise); font-size: 0.9rem; }
-.overlay-box.klein .tor-kommentar, .overlay-box.klein .tor-knoepfe { margin: 0.75rem 1.2rem; }
+/* In den kleinen Overlays haben Textfeld und Knopfzeile seitliches margin — die Breite muss dieses
+   margin abziehen, sonst laeuft das Feld (width:100%) rechts ueber den Rand. */
+.overlay-box.klein .tor-kommentar,
+.overlay-box.klein .tor-knoepfe {
+  margin: 0.75rem 1.2rem;
+  width: calc(100% - 2.4rem);
+}
+.overlay-box.klein .tor-kommentar { display: block; }
 .datei-inhalt {
   margin: 0; padding: 1.2rem; overflow: auto; font-family: var(--mono);
   font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
