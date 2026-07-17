@@ -118,6 +118,27 @@
       </div>
     </div>
 
+    <!-- Kapitel-Leseansicht (gerendert, mit Beleg-Marken) -->
+    <div id="lese-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="lese-titel" hidden>
+      <div class="overlay-box gross">
+        <div class="overlay-kopf">
+          <h3 id="lese-titel"></h3>
+          <div class="lese-kopf-rechts">
+            <label class="lese-schalter">
+              <input type="checkbox" id="lese-belege" checked />
+              Belege zeigen
+            </label>
+            <button id="lese-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+          </div>
+        </div>
+        <div id="lese-inhalt" class="lese-inhalt"></div>
+        <div class="lese-fuss">
+          <span id="lese-meta" class="kapitel-meta"></span>
+          <button id="lese-ueberarbeiten" class="knopf knopf-sekundaer">Etwas ändern lassen</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Kapitel überarbeiten -->
     <div id="ueberarbeiten-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="ueberarbeiten-titel" hidden>
       <div class="overlay-box klein">

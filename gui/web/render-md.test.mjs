@@ -1,0 +1,75 @@
+/**
+ * Tests fuer den Markdown-Renderer der Leseansicht. Sicherheitskritisch: Kapiteltext darf nie
+ * als HTML interpretiert werden (XSS), und Beleg-Marken/Zitate muessen korrekt aufgeloest werden.
+ * Wir laden app.js in die DOM-Umgebung und rufen die Renderfunktion ueber ein Testfenster auf —
+ * da rendereKapitel modul-lokal ist, testen wir es ueber eine kleine Extraktion.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { rendereKapitel } from './render-markdown.mjs'
+
+const claims = {
+  'K03-C01': { id: 'K03-C01', kapitel: '3', claim: 'Growth Mindset erhoeht Leistung', quelle: 'dweck2017', seite: '42', status: 'BELEGT' },
+  'K03-C09': { id: 'K03-C09', kapitel: '3', claim: 'Unsichere Aussage', quelle: 'mueller2020', seite: '7', status: 'UNCERTAIN' },
+}
+const quellen = {
+  dweck2017: { key: 'dweck2017', autor: 'Dweck', jahr: '2017', titel: 'Mindset', status: 'CITABLE' },
+  mueller2020: { key: 'mueller2020', autor: 'Müller', jahr: '2020', titel: 'Kritik', status: 'CITABLE' },
+}
+
+test('XSS: HTML im Kapiteltext wird escaped, nicht ausgefuehrt', () => {
+  const html = rendereKapitel('Ein <script>alert(1)</script> Absatz.', { claims, quellen, zeigeBelege: true })
+  assert.ok(!html.includes('<script>'), 'script-Tag darf nicht durchkommen')
+  assert.ok(html.includes('&lt;script&gt;'), 'muss escaped sein')
+})
+
+test('Claim-Anker wird zur Beleg-Marke (mit Autor Jahr und Seite)', () => {
+  const html = rendereKapitel('Aussage. <!-- claim: K03-C01 -->', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /beleg beleg-belegt/)
+  assert.match(html, /Dweck 2017/)
+  assert.match(html, /S\. 42/)
+})
+
+test('UNCERTAIN-Claim wird als unsicher markiert', () => {
+  const html = rendereKapitel('X. <!-- claim: K03-C09 -->', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /beleg-unsicher/)
+})
+
+test('Belege ausblendbar: Anker verschwinden spurlos', () => {
+  const html = rendereKapitel('Aussage. <!-- claim: K03-C01 -->', { claims, quellen, zeigeBelege: false })
+  assert.ok(!html.includes('beleg'), 'keine Beleg-Marke, wenn ausgeblendet')
+  assert.ok(!html.includes('claim'), 'kein Anker-Rest')
+})
+
+test('Zitierschluessel [@key] wird zu (Autor Jahr)', () => {
+  const html = rendereKapitel('Wie gezeigt [@dweck2017, S. 42].', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /\(Dweck 2017, S\. 42\)/)
+  assert.match(html, /zit-belegt/)
+})
+
+test('Unbekannter [@key] wird als fehlend markiert', () => {
+  const html = rendereKapitel('Siehe [@gibtsnicht].', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /zit-ohne/)
+  assert.match(html, /gibtsnicht/)
+})
+
+test('Ueberschriften, Listen, Absaetze', () => {
+  const md = '# Titel\n\nEin Absatz.\n\n- Punkt eins\n- Punkt zwei'
+  const html = rendereKapitel(md, { claims, quellen, zeigeBelege: true })
+  assert.match(html, /<h2>Titel<\/h2>/)
+  assert.match(html, /<p>Ein Absatz\.<\/p>/)
+  assert.match(html, /<ul>/)
+  assert.match(html, /<li>Punkt eins<\/li>/)
+})
+
+test('Fett und kursiv', () => {
+  const html = rendereKapitel('Das ist **fett** und *kursiv*.', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /<strong>fett<\/strong>/)
+  assert.match(html, /<em>kursiv<\/em>/)
+})
+
+test('Anker mit mehreren Claims', () => {
+  const html = rendereKapitel('X. <!-- claim: K03-C01, K03-C09 -->', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /Dweck 2017/)
+  assert.match(html, /Müller 2020/)
+})

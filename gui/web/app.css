@@ -343,6 +343,41 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
   font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
 }
 
+/* --- Kapitel-Leseansicht --- */
+.overlay-box.gross { max-width: 900px; }
+.lese-kopf-rechts { display: flex; align-items: center; gap: 1rem; }
+.lese-schalter { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text-leise); cursor: pointer; }
+.lese-inhalt {
+  padding: 1.5rem 2rem; overflow: auto; line-height: 1.7; font-size: 1.02rem;
+  max-width: 72ch; margin: 0 auto;
+}
+.lese-inhalt h2 { font-size: 1.4rem; margin: 1.5rem 0 0.75rem; }
+.lese-inhalt h3 { font-size: 1.15rem; margin: 1.3rem 0 0.6rem; }
+.lese-inhalt h4, .lese-inhalt h5 { font-size: 1.02rem; margin: 1.1rem 0 0.5rem; }
+.lese-inhalt p { margin: 0 0 0.9rem; }
+.lese-inhalt ul { margin: 0 0 0.9rem; padding-left: 1.4rem; }
+.lese-inhalt li { margin: 0.2rem 0; }
+.lese-inhalt blockquote {
+  margin: 0 0 0.9rem; padding: 0.4rem 0.9rem; border-left: 3px solid var(--rand);
+  color: var(--text-leise);
+}
+/* Beleg-Marke (aus dem Claim-Anker): sichtbares Vertrauenssignal statt unsichtbarem Kommentar */
+.beleg {
+  font-size: 0.72rem; padding: 0.05rem 0.4rem; border-radius: 5px; margin-left: 0.15rem;
+  vertical-align: 0.1em; white-space: nowrap; cursor: help; font-weight: 600;
+}
+.beleg-belegt { background: var(--gut-bg); color: var(--gut); }
+.beleg-unsicher { background: var(--warnung-bg); color: var(--warnung); }
+.beleg-ohne { background: var(--fehler-bg); color: var(--fehler); }
+/* Zitierschluessel [@key] -> (Autor Jahr) */
+.zit { font-style: normal; cursor: help; border-bottom: 1px dotted currentColor; }
+.zit-belegt { color: var(--akzent); }
+.zit-ohne { color: var(--fehler); }
+.lese-fuss {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0.75rem 1.2rem; border-top: 1px solid var(--rand);
+}
+
 /* --- Responsive: schmale Fenster --- */
 @media (max-width: 1000px) {
   .spalten { grid-template-columns: 1fr; }

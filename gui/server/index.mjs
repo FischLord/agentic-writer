@@ -165,6 +165,15 @@ async function api(req, res, url) {
     }
   }
 
+  if (req.method === 'GET' && p === '/api/kapitel-ansicht') {
+    const nummer = url.searchParams.get('nummer')
+    try {
+      return sendJson(res, 200, await P.readKapitelAnsicht(nummer))
+    } catch (e) {
+      return sendJson(res, 400, { fehler: String(e?.message || e) })
+    }
+  }
+
   if (req.method === 'POST' && p === '/api/upload') {
     return upload(req, res, url)
   }

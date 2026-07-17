@@ -4,6 +4,8 @@
  * sichtbar — ohne je ins Dateisystem zu muessen.
  */
 
+import { rendereKapitel } from './render-markdown.mjs'
+
 const $ = (id) => document.getElementById(id)
 const el = (tag, cls, text) => {
   const e = document.createElement(tag)
@@ -289,8 +291,8 @@ function renderKapitel(p) {
     )
     zeile.append(punkte)
     if (datei) {
-      const btn = el('button', 'kapitel-knopf', 'Ansehen')
-      btn.onclick = () => zeigeDatei(datei.pfad, `Kapitel ${k.nummer} — ${k.titel}`)
+      const btn = el('button', 'kapitel-knopf', 'Lesen')
+      btn.onclick = () => zeigeKapitelLese(k.nummer, k.titel)
       zeile.append(btn)
       if (!aktiverRun) {
         const ueb = el('button', 'kapitel-knopf', 'Überarbeiten')
@@ -453,7 +455,9 @@ function zeigeTor(run) {
   docs.innerHTML = ''
   for (const d of dokumenteFuerTor(run)) {
     const b = el('button', 'tor-doc', d.label)
-    b.onclick = () => zeigeDatei(d.pfad, d.label)
+    // Kapitel als gerenderte Leseansicht, alles andere als Rohtext-Overlay.
+    if (d.lese) b.onclick = () => zeigeKapitelLese(d.nummer, '')
+    else b.onclick = () => zeigeDatei(d.pfad, d.label)
     docs.append(b)
   }
 
@@ -476,7 +480,7 @@ function dokumenteFuerTor(run) {
   }
   if ((run.tor === 4 || run.tor === 3) && run.kapitel) {
     const kap = p.kapitelDateien.find((x) => x.nummer === run.kapitel)
-    if (kap) out.push({ label: `Kapitel ${run.kapitel} ansehen`, pfad: kap.pfad })
+    if (kap) out.push({ label: `Kapitel ${run.kapitel} lesen`, lese: true, nummer: run.kapitel })
     for (const r of p.reviews.filter((x) => x.kapitel === run.kapitel)) {
       out.push({ label: `Prüfbericht: ${r.rolle}`, pfad: r.pfad })
     }
@@ -659,6 +663,45 @@ async function zeigeDatei(pfad, titel) {
 $('datei-schliessen').onclick = () => schliesseOverlay('datei-overlay')
 $('datei-overlay').onclick = (e) => {
   if (e.target === $('datei-overlay')) schliesseOverlay('datei-overlay')
+}
+
+// ---------------------------------------------------------------- Kapitel-Leseansicht
+
+// Renderer liegt in render-markdown.mjs (rein, testbar) — Import am Dateianfang.
+
+let leseKapitel = null
+let leseDaten = null
+async function zeigeKapitelLese(nummer, titel) {
+  try {
+    leseDaten = await api(`/api/kapitel-ansicht?nummer=${encodeURIComponent(nummer)}`)
+    leseKapitel = nummer
+    $('lese-titel').textContent = `Kapitel ${nummer}${titel ? ' — ' + titel : ''}`
+    renderLese()
+    $('lese-ueberarbeiten').onclick = () => {
+      schliesseOverlay('lese-overlay')
+      oeffneUeberarbeiten(nummer, titel)
+    }
+    oeffneOverlay('lese-overlay', 'lese-schliessen')
+  } catch (e) {
+    alert(e.message)
+  }
+}
+function renderLese() {
+  if (!leseDaten) return
+  const zeigeBelege = $('lese-belege').checked
+  $('lese-inhalt').innerHTML = rendereKapitel(leseDaten.text, {
+    claims: leseDaten.claims,
+    quellen: leseDaten.quellen,
+    zeigeBelege,
+  })
+  const belegte = Object.values(leseDaten.claims).filter((c) => (c.kapitel === String(leseKapitel) || Number(c.kapitel) === Number(leseKapitel))).length
+  const woerter = leseDaten.text.split(/\s+/).filter(Boolean).length
+  $('lese-meta').textContent = `${woerter} Wörter · ${belegte} Belege im Register`
+}
+$('lese-belege').onchange = renderLese
+$('lese-schliessen').onclick = () => schliesseOverlay('lese-overlay')
+$('lese-overlay').onclick = (e) => {
+  if (e.target === $('lese-overlay')) schliesseOverlay('lese-overlay')
 }
 
 // ---------------------------------------------------------------- Thema-Overlay

@@ -368,6 +368,42 @@ export async function readKapitel() {
   return out
 }
 
+/**
+ * Ein Kapitel angereichert fuer die Leseansicht: Rohtext + aufgeloeste Claims und Quellen.
+ *
+ * Das macht TOR 4 erst komfortabel: Der Mensch soll das Kapitel WIRKLICH lesen, bevor er es
+ * freigibt. Roh mit <!-- claim: KNN-Cxx -->-Kommentaren ist das zumutbar fuer niemanden, schon gar
+ * nicht fuer einen Word-gewohnten Nutzer. Hier liefern wir alles, damit der Client die unsichtbaren
+ * Anker in sichtbare Beleg-Marken (Quelle, Seite, Status) und [@key] in (Autor Jahr) verwandelt.
+ * Reines Lesen — kein Schreibpfad, keine Gefahr fuer die Belegintegritaet.
+ */
+export async function readKapitelAnsicht(nummer) {
+  const dateien = await listDir(PATHS.chapters, { ext: ['.md'] })
+  const nr = Number(nummer)
+  const datei = dateien.find((d) => Number(/^(\d+)/.exec(d)?.[1]) === nr)
+  if (!datei) throw new Error(`Kapitel ${nummer} ist noch nicht geschrieben.`)
+  const text = (await readText(path.join(PATHS.chapters, datei))) || ''
+
+  // Claims dieses Kapitels nach ID nachschlagbar machen.
+  const { claims } = await readClaims()
+  const claimsById = {}
+  for (const c of claims) if (c.id) claimsById[c.id] = c
+
+  // Quellen nach Schluessel — fuer (Autor Jahr) statt [@key].
+  const { register } = await readQuellen()
+  const quellenByKey = {}
+  for (const q of register) if (q.key) quellenByKey[q.key] = q
+
+  return {
+    nummer: nr,
+    datei,
+    titel: datei.replace(/\.md$/, '').replace(/^\d+[-_]?/, '').replace(/[-_]/g, ' '),
+    text,
+    claims: claimsById,
+    quellen: quellenByKey,
+  }
+}
+
 /** Kapitelueberschriften aus der freigegebenen Gliederung — die Soll-Struktur. */
 export async function readGliederung() {
   const md = await readText(PATHS.gliederung)
