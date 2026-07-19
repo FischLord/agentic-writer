@@ -21,9 +21,26 @@ let sitzungTokens = { input: 0, output: 0 }
 // ---------------------------------------------------------------- WebSocket
 
 let ws = null
+// Reconnect-Protokoll (gemeinsam mit engine.mjs/index.mjs): jedes Verlaufs-Ereignis eines Laufs
+// traegt eine pro Lauf monoton steigende seq (Reset auf 1 bei jedem neuen Lauf/jeder neuen runId).
+// letzteSeq haelt die hoechste bereits verarbeitete seq -- aber nur bezogen auf letzteSeqRunId, den
+// Lauf, zu dem dieser Zaehlerstand gehoert. Ohne diesen Bezug wuerden die ersten Ereignisse eines
+// NEUEN Laufs (seq beginnt wieder bei 1) faelschlich als Duplikate des VORIGEN Laufs verworfen --
+// die Live-Ansicht bliebe leer. Bei einem runId-Wechsel wird letzteSeq daher zuerst zurueckgesetzt,
+// bevor die seq-Dedup-Pruefung greift. So bleiben Reload-Nachspielen (verlauf-historie) und
+// Live-Broadcast idempotent, unabhaengig von der Reihenfolge, in der sie eintreffen.
+let letzteSeq = -1
+let letzteSeqRunId = null
 function verbinde() {
   ws = new WebSocket(`ws://${location.host}/ws`)
-  ws.onopen = () => $('verbindung').hidden = true
+  ws.onopen = () => {
+    $('verbindung').hidden = true
+    // Frischer Connect (auch nach Serverneustart): der Zaehlerstand des vorigen Laufs gilt nicht
+    // mehr, falls kein 'verlauf-historie' mehr folgt (z. B. kein wartendes Tor). Ohne diesen Reset
+    // wuerde ein neuer Lauf mit seq ab 1 gegen einen alten Hochwasserstand geprueft und verworfen.
+    letzteSeq = -1
+    letzteSeqRunId = null
+  }
   ws.onclose = () => {
     $('verbindung').hidden = false
     setTimeout(verbinde, 1500)
@@ -31,16 +48,51 @@ function verbinde() {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data)
     if (m.kanal === 'zustand') {
+      const vorherigerRunId = aktiverRun ? aktiverRun.id : null
       zustand = { projekt: m.projekt, runs: m.runs }
       renderAlles()
+      // War der zuvor aktive Lauf waehrend einer Verbindungstrennung zu Ende gegangen (nicht mehr
+      // LAEUFT/WARTET_AUF_TOR), ist sein Live-Verlauf unvollstaendig -- das Ende kam nie an, weil
+      // die Verbindung weg war. Nicht als angebrochenen Rest unter "Bereit" stehenlassen.
+      if (vorherigerRunId) {
+        const nochAktiv = zustand.runs.some(
+          (r) => r.id === vorherigerRunId && (r.zustand === 'LAEUFT' || r.zustand === 'WARTET_AUF_TOR'),
+        )
+        if (!nochAktiv) {
+          verlaufPuffer.length = 0
+          $('verlauf').innerHTML = ''
+          renderBuehne()
+        }
+      }
     } else if (m.kanal === 'lauf') {
+      // Gehoert das Ereignis zu einer ANDEREN runId als der zuletzt verfolgten, ist der
+      // Hochwasserstand letzteSeq der eines fremden (vermutlich vorigen) Laufs -- zuruecksetzen,
+      // bevor die Dedup-Pruefung greift. seq faengt pro Lauf wieder bei 1 an.
+      if (m.runId != null && m.runId !== letzteSeqRunId) {
+        letzteSeq = -1
+        letzteSeqRunId = m.runId
+      }
+      // Reconnect-Dedupe: ein Live-Ereignis wird nur angewendet, wenn seine seq groesser ist als
+      // die zuletzt verarbeitete (sonst Duplikat, z. B. schon per verlauf-historie nachgespielt).
+      if (typeof m.seq === 'number') {
+        if (m.seq <= letzteSeq) return
+        letzteSeq = m.seq
+      }
       verarbeiteLaufEreignis(m)
     } else if (m.kanal === 'verlauf-historie') {
       // Nach (Re)Connect: bisherigen Verlauf des aktiven Laufs nachspielen, damit ein Reload
-      // mitten im Lauf den Live-Verlauf nicht verliert.
+      // mitten im Lauf den Live-Verlauf nicht verliert. letzteSeq wird auf das hoechste seq der
+      // Historie gesetzt (bzw. -1 wenn leer), damit anschliessende Live-Ereignisse korrekt
+      // dedupliziert werden. Auch hier gilt: gehoert die Historie zu einer anderen runId als
+      // zuvor verfolgt, zaehlt nur ihr eigener Hochwasserstand -- letzteSeqRunId entsprechend setzen.
       verlaufPuffer.length = 0
       $('verlauf').innerHTML = ''
-      for (const ev of m.ereignisse) verarbeiteLaufEreignis({ ...ev, kanal: 'lauf', runId: m.runId })
+      letzteSeq = -1
+      letzteSeqRunId = m.runId != null ? m.runId : null
+      for (const ev of m.ereignisse) {
+        if (typeof ev.seq === 'number' && ev.seq > letzteSeq) letzteSeq = ev.seq
+        verarbeiteLaufEreignis({ ...ev, kanal: 'lauf', runId: m.runId })
+      }
     }
   }
 }
@@ -102,7 +154,7 @@ function renderAbgleich(abgleich) {
     z.append(t)
     if (a.aktion) {
       const btn = el('button', 'tat', 'Jetzt sichten')
-      btn.onclick = () => aktion({ was: 'scan-quellen' })
+      btn.onclick = () => aktion({ was: a.aktion })
       z.append(btn)
     }
     box.append(z)
@@ -457,11 +509,23 @@ function zeigeTor(run) {
   $('tor-frage').textContent = run.torFrage || 'Bitte prüfen und entscheiden.'
 
   // TOR 3: den Argumentationsplan strukturiert aufschluesseln (das wichtigste Tor).
+  // Nur neu laden, wenn sich Lauf oder Kapitel seit dem letzten Rendern geaendert haben -- sonst
+  // wuerde jeder zustand-Broadcast (auch ohne inhaltliche Aenderung) die Plan-Box kurz leeren und
+  // neu anfordern: sichtbares Flackern am wichtigsten Tor plus unnoetige/parallele Fetches.
   const planBox = $('tor-plan')
-  planBox.hidden = true
-  planBox.innerHTML = ''
+  const planSchonGeladenFuer = run.tor === 3 && run.kapitel
+    && planGeladenFuer && planGeladenFuer.runId === run.id && planGeladenFuer.kapitel === run.kapitel
   if (run.tor === 3 && run.kapitel) {
-    ladeUndZeigePlan(run.kapitel, planBox)
+    if (!planSchonGeladenFuer) {
+      planBox.hidden = true
+      planBox.innerHTML = ''
+      planGeladenFuer = { runId: run.id, kapitel: run.kapitel }
+      ladeUndZeigePlan(run.kapitel, planBox, ++planAnfrageToken)
+    }
+  } else {
+    planGeladenFuer = null
+    planBox.hidden = true
+    planBox.innerHTML = ''
   }
 
   // Dokumente zum Tor anbieten (Plan, Kapitel, Reviews)
@@ -485,14 +549,22 @@ function zeigeTor(run) {
   $('chat-senden').onclick = () => sendeNachricht(run.id)
 }
 
+// Merkt sich, fuer welchen Lauf/Kapitel der TOR-3-Plan zuletzt geladen wurde (verhindert
+// Neuladen/Flackern bei jedem zustand-Broadcast, siehe zeigeTor). planAnfrageToken ist ein simpler
+// Request-Zaehler: ein spaet aufgeloester alter Fetch erkennt am veralteten Token, dass er die
+// Anzeige eines inzwischen neueren Plans nicht mehr ueberschreiben darf.
+let planGeladenFuer = null // { runId, kapitel }
+let planAnfrageToken = 0
+
 /**
  * Laedt den Argumentationsplan und schluesselt ihn strukturiert auf: jede geplante Aussage einzeln
  * mit ihrer Quelle und deren CITABLE-Status. So bleibt TOR 3 ein echter Denkakt — der Mensch sieht
  * Aussage fuer Aussage, was behauptet wird und ob der Beleg traegt, statt nur ein Dokument abzunicken.
  */
-async function ladeUndZeigePlan(kapitel, box) {
+async function ladeUndZeigePlan(kapitel, box, anfrageToken) {
   try {
     const plan = await api(`/api/argumentationsplan?nummer=${encodeURIComponent(kapitel)}`)
+    if (anfrageToken !== planAnfrageToken) return // inzwischen ist eine neuere Anfrage aktuell
     box.hidden = false
     box.innerHTML = ''
     if (plan.funktion) {
@@ -547,6 +619,7 @@ async function ladeUndZeigePlan(kapitel, box) {
       box.append(l)
     }
   } catch (e) {
+    if (anfrageToken !== planAnfrageToken) return // inzwischen ist eine neuere Anfrage aktuell
     box.hidden = false
     box.innerHTML = ''
     box.append(el('div', 'plan-hinweis', `Der Plan konnte nicht strukturiert gelesen werden: ${e.message}. Nutze den Dokument-Knopf unten.`))
@@ -647,6 +720,11 @@ async function aktion(body) {
   aktionLaeuft = true
   verlaufPuffer.length = 0
   $('verlauf').innerHTML = ''
+  // Ein neuer Lauf startet -- seine seq faengt beim Server wieder bei 1 an. Den Hochwasserstand
+  // des vorigen Laufs hier kappen, sonst wuerden die ersten Live-Ereignisse des neuen Laufs als
+  // vermeintliche Duplikate verworfen (siehe letzteSeqRunId-Kommentar oben bei 'lauf').
+  letzteSeq = -1
+  letzteSeqRunId = null
   try {
     await api('/api/aktion', body)
   } catch (e) {
@@ -658,10 +736,12 @@ async function aktion(body) {
 
 async function torEntscheidung(runId, freigegeben) {
   const kommentar = $('tor-kommentar').value.trim()
-  $('tor-kommentar').value = ''
-  $('tor-box').hidden = true
   try {
     await api('/api/tor', { runId, freigegeben, kommentar })
+    // Erst nach bestaetigtem Erfolg leeren/verstecken -- bei einem Netzwerkfehler bleiben
+    // Kommentar und Tor-Box erhalten, statt den Text des Nutzers stillschweigend zu verlieren.
+    $('tor-kommentar').value = ''
+    $('tor-box').hidden = true
   } catch (e) {
     alert(e.message)
   }
@@ -712,7 +792,7 @@ function schliesseOverlay(id) {
 // Fokus-Fang: Tab innerhalb des offenen Overlays halten.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return
-  const offen = ['datei-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
+  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
     .map((id) => $(id))
     .find((o) => !o.hidden)
   if (!offen) return
@@ -826,7 +906,7 @@ $('ueberarbeiten-start').onclick = () => {
 // ---------------------------------------------------------------- Tastatur
 
 // Escape schliesst das offene Overlay (mit Fokus-Rueckgabe). Enter (ohne Shift) sendet in den Feldern.
-const overlays = ['datei-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
+const overlays = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const offen = overlays.find((id) => !$(id).hidden)

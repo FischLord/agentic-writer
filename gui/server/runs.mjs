@@ -45,10 +45,28 @@ async function load() {
   return cache
 }
 
-/** Atomar schreiben: erst in eine Temp-Datei, dann umbenennen. Kein halb geschriebener Zustand. */
-async function persist() {
+// Serielle Schreib-Kette: Alle persist()-Aufrufe haengen sich hier an, damit nie zwei writeFile/
+// rename gleichzeitig laufen. Zusammen mit dem eindeutigen Temp-Namen (pid + Zaehler) kann sich so
+// kein Schreibvorgang mit einem anderen ins Gehege kommen und runs.json korrumpieren.
+let persistKette = Promise.resolve()
+let persistZaehler = 0
+
+/**
+ * Atomar UND serialisiert schreiben: erst in eine EIGENE Temp-Datei, dann umbenennen. Kein halb
+ * geschriebener Zustand, und ueberlappende Aufrufe verdraengen sich nicht gegenseitig (frueher teilten
+ * sich alle denselben Temp-Namen -> zwei parallele rename() konnten die Datei zerreissen).
+ */
+function persist() {
+  const lauf = persistKette.then(schreibeCache, schreibeCache)
+  // Kette weiterfuehren, den Fehler dort aber schlucken, damit ein fehlgeschlagener Schreibvorgang die
+  // Serialisierung nicht bricht. Der Aufrufer bekommt den echten Ausgang ueber `lauf`.
+  persistKette = lauf.then(() => {}, () => {})
+  return lauf
+}
+
+async function schreibeCache() {
   await ensureDir()
-  const tmp = RUNS_FILE + '.tmp'
+  const tmp = `${RUNS_FILE}.${process.pid}.${persistZaehler++}.tmp`
   await fs.writeFile(tmp, JSON.stringify(cache, null, 2), 'utf8')
   await fs.rename(tmp, RUNS_FILE)
 }

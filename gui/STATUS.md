@@ -27,9 +27,13 @@ die aktuelle Arbeit unkritisch.)
 ## 2. Wo wir stehen — Kurzfassung
 
 **Die GUI ist funktional weitgehend fertig, getestet und läuft.** Der komplette dokumentierte Workflow
-ist per Klick bedienbar (alle 10 Aktionen + 5 Upload-Arten). 39 automatische Tests + 26 Hook-
-Sicherheitstests grün. Der Agent-SDK-Ansatz ist empirisch bewiesen (Spike): Abo-Login trägt (kein
-API-Key nötig), Tore halten, Session überlebt harten Prozess-Kill.
+ist per Klick bedienbar (alle 10 Aktionen + 5 Upload-Arten). 109 automatische GUI-Tests via `npm test`
+(`server/*.test.mjs` **und** `web/*.test.mjs`) + 26 Hook-Sicherheitstests, alle grün. Der Agent-SDK-Ansatz
+ist empirisch bewiesen (Spike): Abo-Login trägt (kein API-Key nötig), Tore halten, Session überlebt
+harten Prozess-Kill. Diese Runde hat außerdem **sieben Nebenläufigkeits-/Korrektheitsfunde im Motor**
+behoben **und den lokalen Server für den `bypassPermissions`-Betrieb vollständig gehärtet**
+(Loopback-Bind, Origin+Host-Allowlist auf allen `/api`- und `/download`-Routen, fail-closed CSRF, kein
+CORS, Anti-Clickjacking-Header, Upload-Härtung, geschützte Kern-Dateien, `ANTHROPIC_API_KEY`-Warnung).
 
 **Der eine fehlende Beweis:** Ein **echter `/kapitel`-Lauf** durch die GUI (TOR 3 → schreiben →
 prüfen → TOR 4) wurde noch **nicht** gefahren. Die Tor-Erkennung ist mit Attrappen getestet, aber die
@@ -88,7 +92,8 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
 ## 4. Was getestet ist — und was nicht
 
 **Bewiesen (empirisch, teils adversarial verifiziert):**
-- Agent-SDK fährt das bestehende `.claude/` unverändert; Abo-Login trägt (`apiKeySource: none`).
+- Agent-SDK fährt das bestehende `.claude/` unverändert; Abo-Login trägt (`apiKeySource: 'oauth'`,
+  siehe Abschnitt 8 — nicht auf `'none'` verlassen).
 - Der Schutz-Hook `guard-writes.py` feuert unter dem SDK (bekommt `agent_id`/`agent_type`), blockt
   auch unter `bypassPermissions`. Die `tools:`-Allowlist greift davor.
 - Session überlebt **harten Prozess-Kill** mitten im Tool-Call → resume funktioniert.
@@ -98,8 +103,21 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
   Neustart-Wiederaufnahme, Abbruch. (39 Tests grün.)
 - Upload-Whitelist, Pfad-Zäune, MIME, alle API-Routen (HTTP-Durchtest).
 - Ganze Seite lädt und rendert Inhalt (Browser-Simulation mit linkedom).
+- **Sicherheitshärtung regressionsgetestet** in `gui/server/index.test.mjs`: Loopback-Bind,
+  CSRF/Origin-Allowlist inkl. DNS-Rebinding-Simulation, fail-closed ohne Origin, Content-Type-Pflicht,
+  WS-Herkunftsprüfung, kein CORS, Anti-Clickjacking-Header, Upload-Limit ohne stumme Teildatei,
+  reservierte Kern-Dateien.
+- **Sieben Nebenläufigkeits-/Korrektheitsfunde** in `engine.mjs`/`projekt.mjs` behoben und
+  regressionsgetestet: Doppelklick-/Race-Schutz an Toren und bei `nachricht()`, Abbrechen während
+  Turn-Nachbearbeitung, TOR 3→4 endet nicht mehr still auf FERTIG, CSV-Parser, Gesamturteil-Verankerung
+  inkl. mehrzeilig, padding-tolerante Argumentationsplan-Auflösung, Reconnect-seq idempotent inkl.
+  Lauf-Wechsel.
+- `npm test` deckt jetzt **server+web** ab, `linkedom` als devDependency in `package.json`/
+  `package-lock.json` verankert (Clean-Room `node:20 npm ci` verifiziert); der laufende Server wurde per
+  HTTP gegen die Härtungstests verifiziert (MIME korrekt, fremder Host/Origin → 403).
 
-**NICHT getestet (Risiken):**
+**NICHT getestet (Risiken):** Nach dieser Runde sind der echte `/kapitel`-Lauf und die visuelle Prüfung
+im echten Browser (Chrome-Erweiterung nicht verbunden) die **einzigen verbleibenden Lücken**.
 - ⚠️ **Echter `/kapitel`-Lauf** (TOR 3 mit echtem argumentation-Agent, TOR 4 mit echten Reviews).
   Die Annahmen: Plandatei landet in `planning/argumentation/kapitel-NN.md`; Prüfberichte enthalten
   „BLOCKED"/„OK" so, wie `readReviews` es liest. **Beides unverifiziert.**
@@ -122,11 +140,17 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
 Zusätzlich gefunden & behoben: ein **echtes Fail-open im Hook** (Schreibzugriff außerhalb des
 Projektverzeichnisses ging durch) → Pfad-Zaun (Regel 0), auf eigenem Branch `fix/hook-pfad-zaun`.
 
+Zusätzlich in dieser Runde behoben: sieben Nebenläufigkeits-/Korrektheitsfunde im Motor (siehe
+Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für den `bypassPermissions`-Betrieb.
+
 ---
 
 ## 6. Nächste Schritte (priorisiert)
 
 1. **[WICHTIGSTE] Echten `/kapitel`-Lauf verifizieren** (Nutzer hat zugestimmt).
+   Teilweise entschärft: die statische Verifikation dieser Runde bestätigte, dass die
+   Tor-Erkennungs-Annahmen (Plandatei-Pfad, OK/BLOCKED-Marker) mit den echten `.claude/`-Skills
+   übereinstimmen — noch offen ist der **LIVE-Lauf mit echten Agenten/PDF**.
    Vorgehen: Demo-Kopie mit gültigen Voraussetzungen ausstatten (freigegebene Frage + Gliederung +
    mind. eine CITABLE-Quelle mit echter PDF), dann `/kapitel N` durch die GUI fahren und beobachten,
    ob der Motor sauber an TOR 3 (Plandatei da) und TOR 4 (Kapitel + Reviews, kein BLOCKED) anhält.
@@ -167,12 +191,22 @@ Projektverzeichnisses ging durch) → Pfad-Zaun (Regel 0), auf eigenem Branch `f
 ## 8. Wichtige Fakten, die nicht neu hergeleitet werden müssen
 
 - **Kein API-Key nötig** — der Abo-Login der `claude`-CLI trägt; jeder Nutzer loggt sich einmal ein.
+  Die `system/init`-Message meldet dafür `apiKeySource: 'oauth'` (in 0.3.212 verifiziert) — **nicht**
+  auf das Literal `'none'` verlassen, falls das in anderen SDK-Versionen abweicht.
 - **`settingSources: ['project']` ist Pflicht** — sonst laden private `~/.claude`-Plugins mit und
   injizieren Fremdanweisungen.
 - **Kosten:** jeder `query()`-Start baut ~34k Kontext-Tokens neu auf (~0,34 USD Gegenwert für ein
   „PONG"). Design auf **wenige lange Sessions**, nicht viele kurze Calls.
-- **Hook-Denies** erscheinen als `tool_result` mit `is_error: true` im Stream, **nicht** in
-  `result.permission_denials` — Verstoß-Monitoring muss dort ansetzen.
+- **Zwei Deny-Kanäle im Stream, beide werden ausgewertet:**
+  1. **Hook-Denies** (PreToolUse, z. B. `guard-writes.py`) erscheinen als `tool_result` mit
+     `is_error: true`, **nicht** in `result.permission_denials`.
+  2. **Nicht-Hook-Denies** (deny-Regel, `dontAsk`, Classifier) kommen als eigene Message
+     `system`/`subtype: 'permission_denied'` (kein `tool_result`) — `stream.mjs` wertet auch diese aus.
+  Verstoß-Monitoring muss beide Kanäle abdecken, keiner ersetzt den anderen.
+- **Betriebs-Hinweis:** kein `ANTHROPIC_API_KEY` in der Umgebung setzen — er überschattet den
+  Abo-OAuth-Login und die Nutzung würde dann über die kostenpflichtige API statt über das
+  Abo-Guthaben laufen. Abo-SDK-Nutzung zehrt vom monatlichen Guthaben; `SDKRateLimit`-Ereignisse im
+  Stream im Blick behalten (Kapazitätsgrenze).
 - **Skill-Discovery** nur über `slash_commands` in der init-Message, nie über `skills[]` (`kapitel`
   fehlt dort reproduzierbar).
 
@@ -202,6 +236,8 @@ statt Final-Check; kein CLI für Laien.
 
 ## 10. Branch-Lage
 
-- `gui-cockpit` — die komplette GUI (enthält den Hook-Fix). **Hier liegt die Arbeit.**
-- `fix/hook-pfad-zaun` — nur der Sicherheits-Bugfix am Hook, unabhängig nach `main` übernehmbar.
+- `gui-cockpit` — die komplette GUI (enthält den Hook-Fix). **Hier liegt die Arbeit.** Der aktuelle
+  Diff (Engine-Fixes, Security-Härtung inkl. Anti-Clickjacking, Doku, package-lock/linkedom) bildet
+  den nächsten Commit auf diesem Branch.
+- `fix/hook-pfad-zaun` — nur der Sicherheits-Bugfix am Hook, weiterhin **nicht** in `main` gemerged.
 - `main` — unverändert.

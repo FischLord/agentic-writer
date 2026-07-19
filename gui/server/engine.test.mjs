@@ -222,3 +222,144 @@ test('Abbrechen beendet den Lauf sauber', async () => {
   assert.equal((await runs.findRun(run.id)).zustand, 'ABGEBROCHEN')
   assert.equal(engine.istBeschaeftigt(), false)
 })
+
+// ---------------------------------------------------------------- Regressionstests zu den Findings
+
+test('Finding 1: Abbrechen waehrend der Nachbearbeitung gewinnt (kein faelschliches FERTIG)', async () => {
+  // Der Pruefer haengt in der ASYNCHRONEN Nachbearbeitung; wuerde OHNE Abbruch (Rueckgabe null) auf
+  // FERTIG fuehren. Ein paralleles abbrechen() muss EINDEUTIG gewinnen und die Nachbearbeitung darf
+  // den Lauf danach nicht mehr auf FERTIG kippen (zweites lauf_ende).
+  let loesePruefer
+  const prueferWartet = new Promise((res) => { loesePruefer = res })
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-nb'), textMsg('t'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => { await prueferWartet; return null })
+  await warteAuf(() => ev.some((e) => e.art === 'ende')) // Turn-Schleife durch, Pruefer haengt
+  await engine.abbrechen(run.id)
+  loesePruefer() // Nachbearbeitung laeuft jetzt weiter -> darf nichts mehr kippen
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  await new Promise((r) => setTimeout(r, 30)) // etwaige Nachzuegler-Microtasks abwarten
+  const enden = ev.filter((e) => e.art === 'lauf_ende')
+  assert.equal(enden.length, 1) // genau EIN Lauf-Ende
+  assert.equal(enden[0].zustand, 'ABGEBROCHEN')
+  assert.equal((await runs.findRun(run.id)).zustand, 'ABGEBROCHEN')
+  assert.equal(engine.istBeschaeftigt(), false)
+})
+
+test('Finding 3: wirft der Pruefer in der Nachbearbeitung, wird der Motor frei und der Lauf FEHLER', async () => {
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-w'), textMsg('t'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => { throw new Error('Pruefer kaputt') })
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
+  assert.equal(engine.istBeschaeftigt(), false) // Motor NICHT dauerhaft busy
+  assert.ok(ev.some((e) => e.art === 'fehler'))
+})
+
+test('Finding 2: kapitelPruefer beendet nach TOR-3-Freigabe NICHT still, wenn Kapitel/Reviews fehlen', async () => {
+  const { torPrueferFuer } = await import('./tor-pruefer.mjs')
+  // TOR 3 freigegeben, aber Kapitel 99 hat weder Datei noch Pruefberichte (REPO ist der leere Tempordner).
+  const run = { art: 'kapitel', kapitel: 99, freigegebeneTore: [3] }
+  const pruefer = torPrueferFuer(run)
+  const ergebnis = await pruefer(run)
+  assert.notEqual(ergebnis, null) // frueher: null -> Motor haette FERTIG gemeldet (TOR 4 uebersprungen)
+  assert.equal(ergebnis.fortsetzen, true)
+})
+
+test('Finding 2: fortsetzen-Signal beendet den Lauf NICHT als FERTIG (begrenzt, dann FEHLER)', async () => {
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-f'), textMsg('x'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K', kapitel: 7 })
+  let turns = 0
+  // Pruefer, der den Schritt IMMER als unfertig meldet -> Motor setzt begrenzt fort statt FERTIG.
+  await engine.starte(run, '/kapitel 7', async () => { turns++; return { fortsetzen: true } })
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'), 5000)
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  assert.notEqual(ende.zustand, 'FERTIG') // niemals still als Erfolg
+  assert.equal(ende.zustand, 'FEHLER') // nach dem Deckel ehrlich FEHLER
+  assert.ok(turns > 1, 'der Lauf wurde mehrfach fortgesetzt statt sofort beendet')
+  assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
+  assert.equal(engine.istBeschaeftigt(), false)
+})
+
+test('Finding 5: Doppelklick am Tor startet nur EINEN Turn', async () => {
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-dk'), textMsg('x'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K', kapitel: 1 })
+  await runs.haltAnTor(run.id, { tor: 3, frage: 'f' })
+  engine.torPruefer.set(run.id, async () => null) // nach dem Turn sauber beenden
+  // Zwei quasi-gleichzeitige Freigaben — nur eine darf einen Turn ausloesen.
+  const res = await Promise.allSettled([
+    engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' }),
+    engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' }),
+  ])
+  assert.equal(res.filter((r) => r.status === 'rejected').length, 1) // genau eine wird abgeriegelt
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal(ev.filter((e) => e.art === 'init').length, 1) // nur EIN Turn -> ein init
+  assert.equal(ev.filter((e) => e.art === 'lauf_ende').length, 1) // und ein Lauf-Ende
+})
+
+test('Finding 5: zwei gleichzeitige nachricht() starten nur EINEN Turn', async () => {
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-nm'), textMsg('x'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await runs.haltAnTor(run.id, { tor: 'sichtung', frage: 'f' })
+  engine.torPruefer.set(run.id, async () => null)
+  const res = await Promise.allSettled([
+    engine.nachricht(run.id, 'a'),
+    engine.nachricht(run.id, 'b'),
+  ])
+  assert.equal(res.filter((r) => r.status === 'rejected').length, 1)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal(ev.filter((e) => e.art === 'init').length, 1)
+})
+
+test('Finding: abbrechen() im await-Fenster von torEntscheidung gewinnt (kein neuer Turn, bleibt ABGEBROCHEN)', async () => {
+  // torEntscheidung() reserviert synchron und awaitet dann runs.findRun(). Genau in dieses Fenster
+  // faellt hier abbrechen(): es setzt aktiv=null und persistiert ABGEBROCHEN. OHNE Fix wuerde
+  // torEntscheidung fortfahren, updateRun(LAEUFT) den Abbruch ueberschreiben und _laufeTurn() eine
+  // echte query() starten -> der Abbruch waere verloren. Der Fix steigt nach dem await sauber aus.
+  let queries = 0
+  const engine = new Engine(function () {
+    queries++
+    return (async function* () {
+      yield initMsg('sess-abbr')
+      yield textMsg('x')
+      yield resultMsg(false)
+    })()
+  })
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K', kapitel: 1 })
+  await runs.haltAnTor(run.id, { tor: 3, frage: 'f' })
+  engine.torPruefer.set(run.id, async () => null)
+  // torEntscheidung startet und parkt am ersten await (findRun); abbrechen() faellt in dieses Fenster.
+  const p = engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' })
+  await engine.abbrechen(run.id)
+  await p
+  await new Promise((r) => setTimeout(r, 50)) // etwaige faelschliche Turn-Anstoesse abwarten
+  assert.equal(queries, 0) // KEIN neuer Turn -> keine query() gestartet
+  assert.equal((await runs.findRun(run.id)).zustand, 'ABGEBROCHEN') // Abbruch nicht ueberschrieben
+  assert.equal(engine.istBeschaeftigt(), false)
+  const enden = ev.filter((e) => e.art === 'lauf_ende')
+  assert.equal(enden.length, 1) // genau EIN Lauf-Ende ...
+  assert.equal(enden[0].zustand, 'ABGEBROCHEN') // ... und zwar ABGEBROCHEN
+})
+
+test('Finding 7 (Reconnect): Ereignisse tragen monoton steigende seq; verlaufFuer liefert eine Kopie', async () => {
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-seq'), textMsg('a'), textMsg('b'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const verlauf = engine.verlaufFuer(run.id)
+  assert.ok(verlauf.length >= 3)
+  verlauf.forEach((e, i) => assert.equal(e.seq, i + 1)) // pro Lauf ab 1, luecklos, monoton
+  const live = ev.find((e) => e.art === 'lauf_ende')
+  assert.equal(typeof live.seq, 'number') // dasselbe Objekt wurde live gebroadcastet -> traegt seq
+  // KOPIE: eine Mutation der Rueckgabe darf den internen Puffer nicht veraendern.
+  const vorher = engine.verlaufFuer(run.id).length
+  verlauf.push({ art: 'fremd' })
+  assert.equal(engine.verlaufFuer(run.id).length, vorher)
+})

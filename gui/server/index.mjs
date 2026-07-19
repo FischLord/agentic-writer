@@ -10,46 +10,30 @@ import http from 'node:http'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { finished } from 'node:stream/promises'
+import { pathToFileURL } from 'node:url'
 import { WebSocketServer } from 'ws'
 import busboy from 'busboy'
-import { PORT, WEB, PATHS, UPLOAD_KINDS, REPO } from './config.mjs'
+import {
+  PORT,
+  WEB,
+  PATHS,
+  UPLOAD_KINDS,
+  REPO,
+  istErlaubteHerkunft,
+  istUnterhalb,
+  istReserviertesZiel,
+} from './config.mjs'
 import * as P from './projekt.mjs'
 import * as runs from './runs.mjs'
 import * as A from './aktionen.mjs'
 import { engine } from './engine.mjs'
 import * as lock from './lock.mjs'
 
-// ---------------------------------------------------------------- Sperre & Aufraeumen
-
-const gesperrt = lock.erwerben()
-if (!gesperrt.ok) {
-  const i = gesperrt.inhaber || {}
-  console.error(
-    `\nEs laeuft bereits ein Server (PID ${i.pid ?? '?'}, seit ${i.seit ?? '?'}).\n` +
-      `Zwei gleichzeitige Orchestratoren wuerden dieselben Register beschreiben.\n` +
-      `Schliesse den anderen Server oder loesche im Notfall gui/state/orchestrator.lock.\n`,
-  )
-  process.exit(1)
-}
-await runs.bereinigeBeimStart()
-
-function beenden() {
-  lock.freigeben()
-  process.exit(0)
-}
-process.on('SIGINT', beenden)
-process.on('SIGTERM', beenden)
-process.on('exit', () => lock.freigeben())
-
-// Sicherheitsnetz: Der Motor startet Turns fire-and-forget. Eine unbehandelte Rejection oder
-// Exception darf nicht den ganzen Server (und damit alle Laeufe) reissen. Loggen und weiterlaufen;
-// die Sperre NICHT freigeben, damit kein zweiter Orchestrator hereinkommt.
-process.on('unhandledRejection', (grund) => {
-  console.error('[unhandledRejection]', grund)
-})
-process.on('uncaughtException', (fehler) => {
-  console.error('[uncaughtException]', fehler)
-})
+// Sperre, Aufraeumen und das eigentliche server.listen() passieren erst in starteServer() am
+// Dateiende — und nur, wenn diese Datei direkt gestartet wird (npm start). Beim Import aus einem
+// Test bleiben diese Nebenwirkungen aus: dann sind nur die reinen Funktionen und der Server-Bau
+// (erstelleServer) verfuegbar, ohne echte Sperre und ohne Bindung an den Betriebsport.
 
 // ---------------------------------------------------------------- WebSocket-Broadcast
 
@@ -89,20 +73,48 @@ const MIME = {
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 }
 
+/**
+ * Anti-Framing-Header auf JEDE Antwort. Der Server ist ein lokales Werkzeug; er darf nie in ein
+ * fremdes iframe eingebettet werden. Sonst koennte eine boesartige Seite das Cockpit rahmen — die
+ * darin geladene echte app.js besteht die CSRF-Pruefung (echter Origin), und ein entfuehrter Klick
+ * (Clickjacking) traefe die TOR-Freigabe-Knoepfe (Angriff auf Grundgesetz 4). Zentral hier gesetzt,
+ * per res.setHeader ganz frueh im Request-Pfad, damit es auch fuer statische Assets, Downloads und
+ * Fehlerantworten gilt (writeHead ueberschreibt diese Werte nicht, da niemand dieselben Keys setzt).
+ */
+function setzeSicherheitsHeader(res) {
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'")
+}
+
 function sendJson(res, code, obj) {
   const s = JSON.stringify(obj)
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' })
   res.end(s)
 }
 
-async function leseBody(req) {
+// Obergrenze fuer JSON-Anfragekoerper. Die Routen tragen kleine Steuernachrichten; ein Megabyte ist
+// grosszuegig und deckelt zugleich einen Speicher-Erschoepfungs-Versuch ueber einen Riesen-Body.
+const MAX_BODY = 1 * 1024 * 1024
+
+export async function leseBody(req, max = MAX_BODY) {
   const chunks = []
-  for await (const c of req) chunks.push(c)
+  let gesamt = 0
+  for await (const c of req) {
+    gesamt += c.length
+    if (gesamt > max) {
+      const e = new Error('Die Anfrage ist zu gross.')
+      e.code = 'BODY_ZU_GROSS'
+      throw e
+    }
+    chunks.push(c)
+  }
   const raw = Buffer.concat(chunks).toString('utf8')
   return raw ? JSON.parse(raw) : {}
 }
 
-const server = http.createServer(async (req, res) => {
+async function handhabeAnfrage(req, res) {
+  // Ganz frueh, vor jeder Verzweigung: Anti-Framing-Header auf JEDE Antwort dieses Servers.
+  setzeSicherheitsHeader(res)
   try {
     const url = new URL(req.url, `http://localhost:${PORT}`)
     const p = url.pathname
@@ -112,12 +124,27 @@ const server = http.createServer(async (req, res) => {
 
     // --- Downloads (fertige Word-Dokumente) ---
     if (p.startsWith('/download/')) {
-      const name = path.basename(decodeURIComponent(p.slice('/download/'.length)))
+      // Auch der Datei-Download traegt den Herkunfts-Zaun (Loopback-Host) — sonst liesse sich das
+      // fertige DOCX per DNS-Rebinding von einer fremden Seite ziehen. Wie bei GET-API-Routen genuegt
+      // der Loopback-Host (Top-Level-Navigation/Klick sendet nicht zwingend einen Origin).
+      if (!istErlaubteHerkunft({ origin: req.headers.origin, host: req.headers.host }, PORT)) {
+        return sendJson(res, 403, { fehler: 'Anfrage von fremdem Ursprung abgelehnt.' })
+      }
+      let name
+      try {
+        name = path.basename(decodeURIComponent(p.slice('/download/'.length)))
+      } catch {
+        // Fehlerhaftes Prozent-Encoding wirft in decodeURIComponent -> sauber als 400, nicht 500.
+        return sendJson(res, 400, { fehler: 'Ungueltiger Dateiname.' })
+      }
       const datei = path.join(PATHS.buildOut, name)
       if (!fs.existsSync(datei)) return sendJson(res, 404, { fehler: 'Datei nicht gefunden.' })
+      // Der Dateiname geht in einen HTTP-Header: Anfuehrungszeichen/Zeilenumbrueche entschaerfen und
+      // per filename* zusaetzlich UTF-8-kodiert anbieten (robuste content-disposition).
+      const sicher = name.replace(/["\\\r\n]/g, '_')
       res.writeHead(200, {
         'content-type': MIME['.docx'],
-        'content-disposition': `attachment; filename="${name}"`,
+        'content-disposition': `attachment; filename="${sicher}"; filename*=UTF-8''${encodeURIComponent(name)}`,
       })
       return fs.createReadStream(datei).pipe(res)
     }
@@ -125,15 +152,20 @@ const server = http.createServer(async (req, res) => {
     // --- Statische Web-Dateien ---
     return await statisch(res, p)
   } catch (e) {
-    sendJson(res, 500, { fehler: String(e?.message || e) })
+    if (e?.code === 'BODY_ZU_GROSS') {
+      if (!res.headersSent) sendJson(res, 413, { fehler: e.message })
+      req.destroy()
+      return
+    }
+    if (!res.headersSent) sendJson(res, 500, { fehler: String(e?.message || e) })
   }
-})
+}
 
 async function statisch(res, p) {
   let datei = p === '/' ? 'index.html' : p.replace(/^\/+/, '')
   const ziel = path.join(WEB, datei)
-  // Zaun: nichts ausserhalb von web/ ausliefern.
-  if (!path.resolve(ziel).startsWith(path.resolve(WEB))) {
+  // Zaun: nichts ausserhalb von web/ ausliefern (Vergleich mit Separator, s. istUnterhalb).
+  if (!istUnterhalb(path.resolve(ziel), path.resolve(WEB))) {
     res.writeHead(403)
     return res.end('verboten')
   }
@@ -151,6 +183,34 @@ async function statisch(res, p) {
 
 async function api(req, res, url) {
   const p = url.pathname
+
+  // Herkunfts-/CSRF-Schutz auf ALLEN /api/-Routen — auch lesenden. Ohne das blieben Projektzustand,
+  // Kapitelentwuerfe und Quellen-Register per DNS-Rebinding von einer fremden Domain auslesbar, die
+  // auf 127.0.0.1 zeigt. Es werden nie CORS-Header gesetzt: eine fremde Seite bekommt die Antwort so
+  // oder so nicht zu Gesicht — dieser Zaun weist sie schon vor der Verarbeitung ab.
+  const herkunft = { origin: req.headers.origin, host: req.headers.host }
+  if (req.method === 'GET') {
+    // Lesende Routen: der Loopback-Host genuegt (Browser senden bei Top-Level-Navigation nicht immer
+    // einen Origin). Ein fremder Host — auch bei DNS-Rebinding — wird hier abgewiesen.
+    if (!istErlaubteHerkunft(herkunft, PORT)) {
+      return sendJson(res, 403, { fehler: 'Anfrage von fremdem Ursprung abgelehnt.' })
+    }
+  } else {
+    // Mutierende Routen: zusaetzlich strenge Origin-Pflicht (fail-closed) — ein FEHLENDER Origin wird
+    // strikt abgelehnt. Eine fremde Webseite kann sonst per fetch Tore fernsteuern oder Uploads
+    // ausloesen; sie schickt im Browser stets ihren eigenen Origin und faellt so durch.
+    if (!istErlaubteHerkunft(herkunft, PORT, { verlangeOrigin: true })) {
+      return sendJson(res, 403, { fehler: 'Anfrage von fremdem Ursprung abgelehnt.' })
+    }
+    // JSON-Routen verlangen zusaetzlich den passenden Content-Type (leseBody parst sonst blind jeden
+    // Koerper). Der Upload nutzt multipart/form-data und ist davon ausgenommen.
+    if (p !== '/api/upload') {
+      const ct = String(req.headers['content-type'] || '').toLowerCase()
+      if (!ct.includes('application/json')) {
+        return sendJson(res, 415, { fehler: 'Erwartet content-type: application/json.' })
+      }
+    }
+  }
 
   if (req.method === 'GET' && p === '/api/zustand') {
     return sendJson(res, 200, await zustandKompakt())
@@ -263,9 +323,26 @@ function upload(req, res, url) {
   const conf = UPLOAD_KINDS[kind]
   if (!conf) return sendJson(res, 400, { fehler: `unbekannter Upload-Typ: ${kind}` })
 
-  const bb = busboy({ headers: req.headers, limits: { fileSize: 100 * 1024 * 1024 } })
+  // Obergrenze je Datei. Per ENV umlenkbar, damit Tests den Limit-Pfad ohne echte 100-MB-Datei
+  // ausloesen koennen; im Betrieb bleibt es bei 100 MB.
+  const MAX_DATEI = Number(process.env.GUI_MAX_UPLOAD || 100 * 1024 * 1024)
+  let bb
+  try {
+    // busboy wirft synchron, wenn kein/kein passender multipart-Content-Type anliegt.
+    bb = busboy({ headers: req.headers, limits: { fileSize: MAX_DATEI, files: 20 } })
+  } catch {
+    return sendJson(res, 400, { fehler: 'Upload erwartet multipart/form-data.' })
+  }
+
   const gespeichert = []
+  const schreibvorgaenge = [] // je Datei ein Promise, dessen Ende wir vor der Antwort abwarten
   let fehler = null
+  let beantwortet = false
+  const antworte = (code, obj) => {
+    if (beantwortet) return
+    beantwortet = true
+    sendJson(res, code, obj)
+  }
 
   bb.on('file', (_name, stream, info) => {
     const ext = path.extname(info.filename || '').toLowerCase()
@@ -274,65 +351,176 @@ function upload(req, res, url) {
       stream.resume()
       return
     }
-    const zielName = conf.fixedName || path.basename(info.filename)
+    const zielName = conf.fixedName || path.basename(info.filename || '')
     const ziel = path.join(conf.dir, zielName)
-    // Zaun: Zielordner muss unter dem Repo liegen.
-    if (!path.resolve(ziel).startsWith(path.resolve(REPO))) {
+    const zielAbs = path.resolve(ziel)
+    // Zaun: Zielordner muss unter dem Repo liegen (Vergleich mit Separator, s. istUnterhalb).
+    if (!istUnterhalb(zielAbs, path.resolve(REPO))) {
       fehler = 'Ungueltiges Ziel.'
+      stream.resume()
+      return
+    }
+    // Kern-Steuerdateien (status.md, vorgaben.md, decisions.md, stilprofil.md) nie ueberschreiben:
+    // der leitfaden-Upload schreibt mit freiem Basename direkt nach projekt/.
+    if (istReserviertesZiel(zielAbs)) {
+      fehler = `Der Dateiname "${zielName}" ist reserviert und kann nicht hochgeladen werden.`
       stream.resume()
       return
     }
     fs.mkdirSync(conf.dir, { recursive: true })
     const out = fs.createWriteStream(ziel)
-    stream.pipe(out)
-    gespeichert.push(P.rel(ziel))
+    // Ein Schreibvorgang: auf sein Ende (Flush) warten, damit wir nie Erfolg melden, bevor die Datei
+    // vollstaendig auf der Platte liegt. fileSize-Limit und Schreibfehler brechen ihn sauber ab.
+    const vorgang = (async () => {
+      let ueberLimit = false
+      stream.on('limit', () => {
+        ueberLimit = true
+      })
+      stream.pipe(out)
+      await finished(out) // wirft bei Schreibfehler (out.on('error'))
+      if (ueberLimit) {
+        // Teildatei verwerfen — sie waere stumm abgeschnitten und duerfte nie als "ok" gelten.
+        await fsp.rm(ziel, { force: true }).catch(() => {})
+        throw new Error(
+          `Datei "${zielName}" ueberschreitet das Limit von ${Math.round(MAX_DATEI / 1024 / 1024)} MB.`,
+        )
+      }
+      gespeichert.push(P.rel(ziel))
+    })()
+    schreibvorgaenge.push(vorgang)
   })
 
   bb.on('close', async () => {
-    if (fehler) return sendJson(res, 400, { fehler })
+    try {
+      await Promise.all(schreibvorgaenge)
+    } catch (e) {
+      return antworte(400, { fehler: String(e?.message || e) })
+    }
+    if (fehler) return antworte(400, { fehler })
     broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
-    sendJson(res, 200, { ok: true, gespeichert })
+    antworte(200, { ok: true, gespeichert })
   })
-  bb.on('error', (e) => sendJson(res, 500, { fehler: String(e?.message || e) }))
+  bb.on('error', (e) => antworte(500, { fehler: String(e?.message || e) }))
   req.pipe(bb)
 }
 
-// ---------------------------------------------------------------- WebSocket
+// ---------------------------------------------------------------- Server-Bau
 
-const wss = new WebSocketServer({ server, path: '/ws' })
-wss.on('connection', async (ws) => {
-  clients.add(ws)
-  ws.on('close', () => clients.delete(ws))
-  ws.on('error', () => clients.delete(ws))
-  // Beim Verbinden: aktueller Zustand + der bisherige Live-Verlauf des aktiven Laufs, damit ein
-  // Reload mitten im Lauf den Verlauf nicht verliert.
-  try {
-    ws.send(JSON.stringify({ kanal: 'zustand', ...(await zustandKompakt()) }))
-    const aktiv = await runs.aktiverRun()
-    if (aktiv) {
-      const verlauf = engine.verlaufFuer(aktiv.id)
-      if (verlauf.length) {
-        ws.send(JSON.stringify({ kanal: 'verlauf-historie', runId: aktiv.id, ereignisse: verlauf }))
+/**
+ * Baut HTTP-Server + WebSocket-Server, ohne zu lauschen. So kann ein Test die Anfrage-Behandlung
+ * gegen einen Ephemeral-Port fahren, ohne die echte Orchestrator-Sperre oder den Betriebsport
+ * anzufassen. Der WebSocket-Server prueft die Herkunft schon beim Handshake.
+ */
+export function erstelleServer() {
+  const server = http.createServer(handhabeAnfrage)
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    // Nur der eigene lokale Ursprung darf den Live-Stream (voller Projektzustand) empfangen —
+    // sonst koennte eine fremde Webseite mitlesen. Fremde Origins mit 403 abweisen.
+    verifyClient: (info, cb) => {
+      if (istErlaubteHerkunft({ origin: info.origin, host: info.req.headers.host }, PORT)) cb(true)
+      else cb(false, 403, 'Anfrage von fremdem Ursprung abgelehnt.')
+    },
+  })
+  wss.on('connection', async (ws) => {
+    clients.add(ws)
+    ws.on('close', () => clients.delete(ws))
+    ws.on('error', () => clients.delete(ws))
+    // Beim Verbinden: aktueller Zustand + der bisherige Live-Verlauf des aktiven Laufs als KOPIE aus
+    // dem Motor (jedes Ereignis traegt sein seq). So verliert ein Reload mitten im Lauf den Verlauf
+    // nicht, und der Client kann Historie- und Live-Ereignisse anhand von seq deduplizieren.
+    try {
+      ws.send(JSON.stringify({ kanal: 'zustand', ...(await zustandKompakt()) }))
+      const aktiv = await runs.aktiverRun()
+      if (aktiv) {
+        const verlauf = engine.verlaufFuer(aktiv.id)
+        if (verlauf.length) {
+          ws.send(JSON.stringify({ kanal: 'verlauf-historie', runId: aktiv.id, ereignisse: verlauf }))
+        }
       }
-    }
-  } catch {}
-})
+    } catch {}
+  })
+  return { server, wss }
+}
 
-server.on('error', (e) => {
-  lock.freigeben()
-  if (e.code === 'EADDRINUSE') {
+// ---------------------------------------------------------------- Start (nur als Hauptmodul)
+
+/**
+ * Warnt, falls ANTHROPIC_API_KEY in der Umgebung liegt. Ein gesetzter Schluessel ueberschattet den
+ * Abo-OAuth-Login des SDK und stellt still auf API-Billing um — der Nutzer bezahlt dann pro Token,
+ * ohne es zu merken. Wir loeschen die Variable NICHT (das waere uebergriffig und koennte einen
+ * bewusst gewaehlten API-Betrieb sabotieren), sondern machen nur laut darauf aufmerksam.
+ * Rueckgabe: true, wenn ein Schluessel gesetzt war (fuer Test/Assertion).
+ */
+export function warneBeiApiKey(env = process.env) {
+  if (!env.ANTHROPIC_API_KEY) return false
+  console.warn(
+    `\n  WARNUNG: ANTHROPIC_API_KEY ist gesetzt.\n` +
+      `  Das ueberschattet den Abo-OAuth-Login und stellt still auf API-Billing um (Abrechnung pro Token).\n` +
+      `  Willst du ueber dein Abo arbeiten, entferne die Variable aus der Umgebung und starte neu.\n`,
+  )
+  return true
+}
+
+/** Erwirbt die Sperre, raeumt auf und lauscht — die vollen Betriebs-Nebenwirkungen. */
+async function starteServer() {
+  warneBeiApiKey()
+  const gesperrt = lock.erwerben()
+  if (!gesperrt.ok) {
+    const i = gesperrt.inhaber || {}
     console.error(
-      `\nDer Port ${PORT} ist schon belegt — vermutlich laeuft das Cockpit bereits.\n` +
-        `Oeffne im Browser einfach  http://localhost:${PORT}\n` +
-        `Oder starte mit einem anderen Port:  set PORT=4180 && npm start\n`,
+      `\nEs laeuft bereits ein Server (PID ${i.pid ?? '?'}, seit ${i.seit ?? '?'}).\n` +
+        `Zwei gleichzeitige Orchestratoren wuerden dieselben Register beschreiben.\n` +
+        `Schliesse den anderen Server oder loesche im Notfall gui/state/orchestrator.lock.\n`,
     )
-  } else {
-    console.error(`\nDer Server konnte nicht starten: ${e.message}\n`)
+    process.exit(1)
   }
-  process.exit(1)
-})
+  await runs.bereinigeBeimStart()
 
-server.listen(PORT, () => {
-  console.log(`\n  Schreibsystem-Cockpit laeuft.`)
-  console.log(`  Oeffne im Browser:  http://localhost:${PORT}\n`)
-})
+  function beenden() {
+    lock.freigeben()
+    process.exit(0)
+  }
+  process.on('SIGINT', beenden)
+  process.on('SIGTERM', beenden)
+  process.on('exit', () => lock.freigeben())
+
+  // Sicherheitsnetz: Der Motor startet Turns fire-and-forget. Eine unbehandelte Rejection oder
+  // Exception darf nicht den ganzen Server (und damit alle Laeufe) reissen. Loggen und weiterlaufen;
+  // die Sperre NICHT freigeben, damit kein zweiter Orchestrator hereinkommt.
+  process.on('unhandledRejection', (grund) => {
+    console.error('[unhandledRejection]', grund)
+  })
+  process.on('uncaughtException', (fehler) => {
+    console.error('[uncaughtException]', fehler)
+  })
+
+  const { server } = erstelleServer()
+  server.on('error', (e) => {
+    lock.freigeben()
+    if (e.code === 'EADDRINUSE') {
+      console.error(
+        `\nDer Port ${PORT} ist schon belegt — vermutlich laeuft das Cockpit bereits.\n` +
+          `Oeffne im Browser einfach  http://localhost:${PORT}\n` +
+          `Oder starte mit einem anderen Port:  set PORT=4180 && npm start\n`,
+      )
+    } else {
+      console.error(`\nDer Server konnte nicht starten: ${e.message}\n`)
+    }
+    process.exit(1)
+  })
+
+  // Nur an Loopback (127.0.0.1) binden: der Server ist ein lokales Werkzeug und darf nicht auf allen
+  // Netzwerk-Interfaces (0.0.0.0) erreichbar sein. Der WebSocket-Server haengt am selben http.Server.
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`\n  Schreibsystem-Cockpit laeuft.`)
+    console.log(`  Oeffne im Browser:  http://localhost:${PORT}\n`)
+  })
+}
+
+// Nur beim direkten Start (npm start) hochfahren; beim Import aus einem Test nicht.
+const istHauptmodul = import.meta.url === pathToFileURL(process.argv[1] || '').href
+if (istHauptmodul) {
+  await starteServer()
+}

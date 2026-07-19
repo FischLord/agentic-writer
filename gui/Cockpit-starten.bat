@@ -18,6 +18,17 @@ if errorlevel 1 (
   exit /b 1
 )
 
+REM 1b) Ist die Node.js-Version aktuell genug (>=20)?
+node -e "process.exit(parseInt(process.versions.node.split('.')[0], 10) < 20 ? 1 : 0)"
+if errorlevel 1 (
+  echo   Node.js wurde nicht gefunden.
+  echo   Bitte einmalig installieren von:  https://nodejs.org  ^(Version 20 oder neuer^)
+  echo   Danach dieses Fenster schliessen und die Datei erneut doppelklicken.
+  echo.
+  pause
+  exit /b 1
+)
+
 REM 2) Beim ersten Mal die Bausteine holen (dauert einen Moment)
 if not exist "node_modules" (
   echo   Erster Start: hole die noetigen Bausteine ^(einmalig, kann eine Minute dauern^) ...

@@ -54,6 +54,16 @@ function speise(zustand) {
   letzterWS.onmessage({ data: JSON.stringify({ kanal: 'zustand', ...zustand }) })
 }
 
+/** Simuliert ein Live-Verlaufs-Ereignis auf dem 'lauf'-Kanal (optional mit seq). */
+function laufEreignis(ev) {
+  letzterWS.onmessage({ data: JSON.stringify({ kanal: 'lauf', ...ev }) })
+}
+
+/** Simuliert die Verlauf-Historie-Nachricht nach (Re)Connect. */
+function verlaufHistorie(runId, ereignisse) {
+  letzterWS.onmessage({ data: JSON.stringify({ kanal: 'verlauf-historie', runId, ereignisse }) })
+}
+
 const leererProjekt = () => ({
   status: { vorhanden: true, phase: 'SETUP', tore: [1, 2, 3, 4].map((n) => ({ nummer: n, freigegeben: false, datum: null })), setup: [], kapitel: [], naechsterSchritt: null, warnungen: [] },
   quellen: { dateien: [], anzahlDateien: 0, register: [], anzahlRegister: 0, citable: 0, nachStatus: {}, verwaisteDateien: [], fehlendeDateien: [], citableOhneDatei: [] },
@@ -156,4 +166,220 @@ test('unlesbares status.md: Phase "unklar" statt geraten', () => {
   p.abgleich = [{ art: 'lesefehler', text: p.status.warnungen[0] }]
   speise({ projekt: p, runs: [] })
   assert.match(dom.getElementById('kopf-phase').textContent, /unklar/)
+})
+
+// Regressionstest zu Finding 2: ein Lauf, der WAEHREND einer Verbindungstrennung zu Ende geht,
+// darf seinen unvollstaendigen Live-Verlauf nicht als Rest unter "Bereit" stehenlassen.
+test('Reconnect: unvollstaendiger Verlauf eines zwischenzeitlich beendeten Laufs wird zurueckgesetzt', () => {
+  const p = leererProjekt()
+  const runs = [{ id: 'run_reconnect', art: 'kapitel', titel: 'Kapitel 9', kapitel: 9, zustand: 'LAEUFT', tor: null }]
+  speise({ projekt: p, runs })
+  laufEreignis({ seq: 1, art: 'text', text: 'Zwischenstand-waehrend-verbunden', runId: 'run_reconnect' })
+  assert.match(dom.getElementById('verlauf').textContent, /Zwischenstand-waehrend-verbunden/)
+
+  // Verbindung faellt aus, der Lauf wird in der Zwischenzeit fertig. Der naechste zustand-Broadcast
+  // (nach Reconnect) fuehrt "run_reconnect" nicht mehr als LAEUFT/WARTET_AUF_TOR.
+  speise({ projekt: leererProjekt(), runs: [] })
+  assert.equal(dom.getElementById('buehne-titel').textContent, 'Bereit')
+  assert.ok(
+    !dom.getElementById('verlauf').textContent.includes('Zwischenstand-waehrend-verbunden'),
+    'unvollstaendiger Alt-Verlauf darf nicht unter "Bereit" stehenbleiben',
+  )
+})
+
+// Regressionstest zu Finding 7 (Reconnect-Protokoll): verlauf-historie plus nachfolgende
+// Live-Ereignisse sind per seq idempotent -- ein per Historie bereits nachgespieltes Ereignis darf
+// nicht ein zweites Mal erscheinen, ein neueres schon.
+test('Reconnect-Dedupe: verlauf-historie plus Live-Ereignisse sind per seq idempotent', () => {
+  const p = leererProjekt()
+  const runs = [{ id: 'run_seq', art: 'kapitel', titel: 'Kapitel 5', kapitel: 5, zustand: 'LAEUFT', tor: null }]
+  speise({ projekt: p, runs })
+  verlaufHistorie('run_seq', [
+    { seq: 1, art: 'text', text: 'ErstesEreignis' },
+    { seq: 2, art: 'text', text: 'ZweitesEreignis' },
+  ])
+  const verlauf = dom.getElementById('verlauf')
+  assert.equal(verlauf.querySelectorAll('.v-zeile').length, 2)
+
+  // Duplikat (seq 2 kam schon per Historie nachgespielt) -- darf nicht zusaetzlich erscheinen.
+  laufEreignis({ seq: 2, art: 'text', text: 'DUPLIKAT-DARF-NICHT-ERSCHEINEN', runId: 'run_seq' })
+  assert.equal(verlauf.querySelectorAll('.v-zeile').length, 2)
+  assert.ok(!verlauf.textContent.includes('DUPLIKAT-DARF-NICHT-ERSCHEINEN'))
+
+  // Neues Live-Ereignis (seq 3) wird angewendet.
+  laufEreignis({ seq: 3, art: 'text', text: 'DrittesEreignis', runId: 'run_seq' })
+  assert.equal(verlauf.querySelectorAll('.v-zeile').length, 3)
+  assert.match(verlauf.textContent, /DrittesEreignis/)
+})
+
+// Regressionstest (HIGH): letzteSeq wurde bisher NUR global per seq dedupliziert, ohne Bezug zur
+// runId. engine.mjs vergibt seq pro Lauf ab 1 neu -- beim 2. Lauf einer Sitzung traegt das erste
+// Live-Ereignis seq=1, was <= dem Hochwasserstand des vorigen Laufs liegt und STUMM verworfen wurde.
+// Fix: letzteSeq wird an letzteSeqRunId gebunden und bei runId-Wechsel zuerst zurueckgesetzt.
+test('Lauf-Wechsel: seq=1 des NEUEN Laufs wird angezeigt, nicht als Duplikat des alten Laufs verworfen', async () => {
+  const p = leererProjekt()
+  // Zwei offene Kapitel, damit fuer Kapitel 2 nach Lauf A ein echter "Beginnen"-Knopf erscheint,
+  // ueber den aktion() (modulintern, nicht exportiert) wie im echten Cockpit ausgeloest wird.
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 1, titel: 'Eins' }, { nummer: 2, titel: 'Zwei' }], raw: '' }
+
+  // Lauf A: seq bis 5 inkl. lauf_ende, damit letzteSeq auf einen hohen Wert des ALTEN Laufs steht.
+  const runsA = [{ id: 'run_A', art: 'kapitel', titel: 'Kapitel 1', kapitel: 1, zustand: 'LAEUFT', tor: null }]
+  speise({ projekt: p, runs: runsA })
+  for (let seq = 1; seq <= 4; seq++) {
+    laufEreignis({ seq, art: 'text', text: `LaufA-${seq}`, runId: 'run_A' })
+  }
+  laufEreignis({ seq: 5, art: 'lauf_ende', runId: 'run_A' })
+  assert.match(dom.getElementById('verlauf').textContent, /LaufA-4/)
+
+  // Lauf A ist zu Ende (nicht mehr LAEUFT/WARTET_AUF_TOR) -- kein aktiver Lauf mehr.
+  speise({ projekt: p, runs: [] })
+  // Neuer Lauf B wird ueber den echten "Beginnen"-Knopf von Kapitel 2 gestartet (ruft intern
+  // aktion({was:'kapitel', nummer:2}) auf) -- so wie im Browser, ohne app.js-Interna zu exportieren.
+  const beginnenKnopf = [...dom.querySelectorAll('.kapitel-zeile')]
+    .find((z) => z.textContent.includes('Zwei'))
+    .querySelector('.kapitel-knopf')
+  beginnenKnopf.click()
+  await new Promise((r) => setTimeout(r, 0))
+
+  const runsB = [{ id: 'run_B', art: 'kapitel', titel: 'Kapitel 2', kapitel: 2, zustand: 'LAEUFT', tor: null }]
+  speise({ projekt: p, runs: runsB })
+
+  // Erstes Live-Ereignis von Lauf B traegt wieder seq=1 (Reset pro Lauf in engine.mjs).
+  laufEreignis({ seq: 1, art: 'text', text: 'LaufB-ErstesEreignis', runId: 'run_B' })
+  assert.match(
+    dom.getElementById('verlauf').textContent,
+    /LaufB-ErstesEreignis/,
+    'seq=1 eines NEUEN Laufs (andere runId) darf nicht als Duplikat des alten Laufs verworfen werden',
+  )
+
+  // Gegenprobe: ein echtes Duplikat INNERHALB desselben Laufs B (seq <= letzteSeq, gleiche runId)
+  // wird weiterhin verworfen -- die Dedup-Wirkung innerhalb eines Laufs darf nicht verlorengehen.
+  const anzahlVorher = dom.getElementById('verlauf').querySelectorAll('.v-zeile').length
+  laufEreignis({ seq: 1, art: 'text', text: 'LaufB-DUPLIKAT-DARF-NICHT-ERSCHEINEN', runId: 'run_B' })
+  assert.equal(
+    dom.getElementById('verlauf').querySelectorAll('.v-zeile').length,
+    anzahlVorher,
+    'ein echtes Duplikat (gleiche runId, seq <= letzteSeq) muss weiterhin verworfen werden',
+  )
+  assert.ok(!dom.getElementById('verlauf').textContent.includes('LaufB-DUPLIKAT-DARF-NICHT-ERSCHEINEN'))
+})
+
+// Regressionstest zu Finding 3: "lese-overlay" fehlte in der Escape-Liste -- Escape schloss die
+// Kapitel-Leseansicht nicht.
+test('Escape schliesst die Kapitel-Leseansicht (lese-overlay)', () => {
+  for (const id of ['datei-overlay', 'thema-overlay', 'ueberarbeiten-overlay']) dom.getElementById(id).hidden = true
+  const overlay = dom.getElementById('lese-overlay')
+  overlay.hidden = false
+
+  const evt = new window.Event('keydown', { cancelable: true })
+  evt.key = 'Escape'
+  dom.dispatchEvent(evt)
+
+  assert.equal(overlay.hidden, true, 'Escape muss die offene Kapitel-Leseansicht schliessen')
+})
+
+// Regressionstest zu Finding 3: "lese-overlay" fehlte auch in der Fokus-Falle -- Tab konnte aus
+// der offenen Kapitel-Leseansicht herausspringen.
+test('Fokus-Falle haelt Tab-Navigation innerhalb der offenen Kapitel-Leseansicht (lese-overlay)', () => {
+  for (const id of ['datei-overlay', 'thema-overlay', 'ueberarbeiten-overlay']) dom.getElementById(id).hidden = true
+  const overlay = dom.getElementById('lese-overlay')
+  overlay.hidden = false
+
+  const erster = dom.getElementById('lese-belege') // erstes fokussierbare Element im Overlay
+  const letzter = dom.getElementById('lese-ueberarbeiten') // letztes fokussierbare Element
+
+  let sprungZiel = null
+  erster.focus = () => { sprungZiel = 'erster' }
+  letzter.focus = () => { sprungZiel = 'letzter' }
+  Object.defineProperty(dom, 'activeElement', { value: erster, configurable: true })
+
+  const evt = new window.Event('keydown', { cancelable: true })
+  evt.key = 'Tab'
+  evt.shiftKey = true
+  dom.dispatchEvent(evt)
+
+  assert.equal(sprungZiel, 'letzter', 'Shift+Tab am ersten Element muss innerhalb des Overlays zum letzten springen')
+  overlay.hidden = true
+})
+
+// Regressionstest zu Finding 4: der TOR-3-Argumentationsplan darf bei unveraendertem Lauf/Kapitel
+// nicht bei jedem zustand-Broadcast neu geladen werden (Flackern, doppelte Fetches).
+test('TOR 3: Argumentationsplan wird nur bei Aenderung von Lauf/Kapitel neu geladen', async () => {
+  const urspruenglichesFetch = global.fetch
+  let planAufrufe = 0
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/argumentationsplan')) planAufrufe++
+    return { ok: true, json: async () => ({ funktion: '', schritte: [], offeneBelege: [], luecken: [] }) }
+  }
+  try {
+    const p = leererProjekt()
+    p.plaene = [{ datei: 'kapitel-07.md', pfad: 'projekt/planning/argumentation/kapitel-07.md', kapitel: 7 }]
+    const runs = [{ id: 'run_plan', art: 'kapitel', titel: 'Kapitel 7', kapitel: 7, zustand: 'WARTET_AUF_TOR', tor: 3, torFrage: 'Bitte pruefen.' }]
+
+    speise({ projekt: p, runs })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(planAufrufe, 1)
+
+    // Erneuter Broadcast desselben Laufs/Kapitels (z. B. ein Token-Kosten-Update) -- kein Neuladen.
+    speise({ projekt: p, runs })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(planAufrufe, 1, 'Plan darf bei unveraendertem Lauf/Kapitel nicht neu geladen werden')
+
+    // Anderes Kapitel am selben Lauf -> muss neu laden.
+    const runs2 = [{ ...runs[0], kapitel: 8 }]
+    speise({ projekt: p, runs: runs2 })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(planAufrufe, 2, 'bei geaendertem Kapitel muss der Plan neu geladen werden')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest zu Finding 5: torEntscheidung() darf Kommentar/Box erst nach bestaetigtem Erfolg
+// leeren bzw. verstecken -- bei einem Netzwerkfehler bleibt beides erhalten.
+test('TOR-Entscheidung: Kommentar und Box bleiben bei Netzwerkfehler erhalten', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/tor')) return { ok: false, json: async () => ({ fehler: 'Server nicht erreichbar' }) }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    const runs = [{ id: 'run_torfehler', art: 'kapitel', titel: 'Kapitel 4', kapitel: 4, zustand: 'WARTET_AUF_TOR', tor: 4, torFrage: 'Bitte freigeben.' }]
+    speise({ projekt: p, runs })
+
+    dom.getElementById('tor-kommentar').value = 'Mein wichtiger Kommentar'
+    dom.getElementById('tor-frei').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.equal(dom.getElementById('tor-kommentar').value, 'Mein wichtiger Kommentar', 'Kommentar darf bei Fehler nicht verloren gehen')
+    assert.equal(dom.getElementById('tor-box').hidden, false, 'Tor-Box muss bei Fehler sichtbar bleiben')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest zu Finding 6: der "Jetzt sichten"-Knopf im Diskrepanz-Banner muss die vom Server
+// vorgeschlagene Aktion (a.aktion) ausloesen, nicht hartkodiert "scan-quellen".
+test('Diskrepanz-Banner: Aktions-Knopf nutzt die vorgeschlagene Aktion statt hartkodiert scan-quellen', async () => {
+  const urspruenglichesFetch = global.fetch
+  let letzterAktionBody = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/aktion')) letzterAktionBody = JSON.parse(opt.body)
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.abgleich = [{ art: 'hinweis', text: 'CITABLE-Quellen warten auf Pruefung', aktion: 'pruefe-quellen' }]
+    speise({ projekt: p, runs: [] })
+
+    const btn = dom.querySelector('#abgleich .tat')
+    assert.ok(btn, 'Aktions-Knopf im Abgleich-Banner muss existieren')
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.deepEqual(letzterAktionBody, { was: 'pruefe-quellen' })
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
 })

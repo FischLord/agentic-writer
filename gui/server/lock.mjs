@@ -33,16 +33,25 @@ export function erwerben() {
 
   for (let versuch = 0; versuch < 2; versuch++) {
     try {
-      // wx = exklusiv anlegen, schlaegt fehl wenn die Datei existiert.
+      // wx = exklusiv anlegen, schlaegt fehl wenn die Datei existiert. Das ist die eigentliche
+      // Wettlauf-Garantie (nur EIN Prozess legt die Datei an). Inhalt sofort schreiben und per fsync
+      // auf die Platte zwingen, damit ein Leser die Datei entweder gar nicht oder vollstaendig sieht.
       const fd = fs.openSync(LOCK_FILE, 'wx')
-      fs.writeSync(fd, JSON.stringify(eigene, null, 2))
-      fs.closeSync(fd)
+      try {
+        fs.writeSync(fd, JSON.stringify(eigene, null, 2))
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
       return { ok: true, eigene }
     } catch (e) {
       if (e.code !== 'EEXIST') throw e
       const inhaber = lesen()
-      if (inhaber && inhaber.pid && !pidLebt(inhaber.pid)) {
-        // Verwaiste Sperre eines abgestuerzten Prozesses -> entfernen und erneut versuchen.
+      // Verwaist ist die Sperre, wenn sie (a) unlesbar/leer/korrupt oder ohne pid ist (lesen() -> null
+      // bzw. keine pid) ODER (b) auf einen toten Prozess zeigt. Eine leere/korrupte Lockdatei (etwa
+      // nach einem Absturz zwischen Anlegen und Schreiben) blockierte frueher dauerhaft, weil der
+      // stale-Zweig sie mangels pid nie als verwaist erkannte. Jetzt: aufraeumen und erneut versuchen.
+      if (!inhaber || !inhaber.pid || !pidLebt(inhaber.pid)) {
         try {
           fs.unlinkSync(LOCK_FILE)
         } catch {}

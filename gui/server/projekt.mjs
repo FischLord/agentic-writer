@@ -17,7 +17,7 @@
 import fs from 'node:fs/promises'
 import fsSync from 'node:fs'
 import path from 'node:path'
-import { PATHS, PROJEKT, REPO } from './config.mjs'
+import { PATHS, PROJEKT, REPO, istUnterhalb } from './config.mjs'
 
 // ---------------------------------------------------------------- kleine Helfer
 
@@ -102,7 +102,17 @@ export function parseCsv(text) {
       continue
     }
     if (c === '"') {
-      quoted = true
+      // Streng interpretieren: Ein Feld gilt nur als quoted, wenn das Anfuehrungszeichen das erste
+      // Nicht-Whitespace-Zeichen des Feldes ist. Ein verirrtes " MITTEN in einem sonst unquotierten
+      // Feld wird literal behandelt — sonst schluckt es (bis zum naechsten ") den ganzen Rest der
+      // Datei und nachfolgende Registerzeilen (auch CITABLE-Quellen) verschwinden STILL.
+      if (field.trim() === '') {
+        field = '' // fuehrende Whitespaces vor dem Quote verwerfen
+        quoted = true
+        i++
+        continue
+      }
+      field += c
       i++
       continue
     }
@@ -436,9 +446,25 @@ export async function readGliederung() {
  * die Beleglage tragfaehig, ist die Quelle ueberhaupt CITABLE. Genau das schuetzt vor der
  * Abnick-Gefahr, die die Verfassung selbst benennt.
  */
+/**
+ * Findet in einer Dateiliste den Argumentationsplan eines Kapitels ueber die GEPARSTE Kapitelnummer
+ * — egal ob gepaddet (kapitel-01.md) oder ungepaddet (kapitel-1.md). So bleibt die Detailansicht
+ * konsistent mit readArgumentationsplaene/readReviews, die jede Ziffernzahl akzeptieren; ein hart
+ * gepaddeter Name wuerde bei einem ungepaddeten Plan sonst werfen, obwohl er in der Liste erscheint.
+ */
+export function findeArgumentationsplanDatei(dateien, nummer) {
+  const nr = Number(nummer)
+  return dateien.find(
+    (d) => !/^VORLAGE/i.test(d) && Number(/kapitel-(\d+)/i.exec(d)?.[1]) === nr,
+  )
+}
+
 export async function readArgumentationsplan(nummer) {
   const nr = Number(nummer)
-  const p = path.join(PATHS.argumentation, `kapitel-${String(nr).padStart(2, '0')}.md`)
+  const dateien = await listDir(PATHS.argumentation, { ext: ['.md'] })
+  const datei = findeArgumentationsplanDatei(dateien, nr)
+  if (!datei) throw new Error(`Fuer Kapitel ${nummer} liegt noch kein Argumentationsplan vor.`)
+  const p = path.join(PATHS.argumentation, datei)
   const md = await readText(p)
   if (md === null) throw new Error(`Fuer Kapitel ${nummer} liegt noch kein Argumentationsplan vor.`)
 
@@ -516,6 +542,54 @@ function listenpunkte(block) {
     .filter((z) => z && !/^TBD/i.test(z))
 }
 
+/**
+ * Kapitel-Urteil eines Pruefberichts. Verankert an der Gesamturteil-Zeile: Nur die Zeile(n), die
+ * (case-insensitiv) das Wort "Gesamturteil" tragen, werden nach den Markern BLOCKED / OK als
+ * eigenstaendige Woerter durchsucht (erst BLOCKED, dann OK). So gilt ein OK-Bericht, der das Wort
+ * BLOCKED bloss in der Prosa nennt (z.B. "kein BLOCKED-Befund noetig"), nicht faelschlich als
+ * BLOCKED — sonst triggert TOR 4 nie und der Lauf haengt still.
+ *
+ * Defensive Erweiterung (Abnick-Schutz): Manche Berichte trennen Ueberschrift und Marker in
+ * eigene Zeilen (z.B. "## Gesamturteil\n**BLOCKED**") — die Gesamturteil-Zeile selbst traegt dann
+ * keinen Marker. In diesem Fall werden je Fundstelle die unmittelbar folgenden nichtleeren Zeilen
+ * bis zur naechsten Ueberschrift (max. 3 Zeilen) zusaetzlich durchsucht, statt sofort null zu
+ * liefern — sonst kann TOR 4 trotz BLOCKED-Review verfrueht triggern. Nur wenn ueberhaupt keine
+ * Gesamturteil-Zeile existiert, faellt es defensiv auf die bisherige Ganztext-Suche zurueck.
+ */
+export function leseUrteil(text) {
+  if (!text) return null
+  const zeilen = text.split('\n')
+  const gesamturteilIndizes = []
+  zeilen.forEach((z, i) => {
+    if (/gesamturteil/i.test(z)) gesamturteilIndizes.push(i)
+  })
+
+  if (gesamturteilIndizes.length) {
+    const urteilszeilen = gesamturteilIndizes.map((i) => zeilen[i]).join('\n')
+    if (/\bBLOCKED\b/.test(urteilszeilen)) return 'BLOCKED'
+    if (/\bOK\b/.test(urteilszeilen)) return 'OK'
+
+    // Kein Marker auf der Gesamturteil-Zeile selbst: eigene Zeile(n) direkt danach mitlesen.
+    const erweiterterBlock = gesamturteilIndizes
+      .map((i) => {
+        const folgezeilen = []
+        for (let j = i + 1; j < zeilen.length && folgezeilen.length < 3; j++) {
+          if (/^\s*#/.test(zeilen[j])) break
+          if (zeilen[j].trim()) folgezeilen.push(zeilen[j])
+        }
+        return folgezeilen.join('\n')
+      })
+      .join('\n')
+    if (/\bBLOCKED\b/.test(erweiterterBlock)) return 'BLOCKED'
+    if (/\bOK\b/.test(erweiterterBlock)) return 'OK'
+    return null
+  }
+
+  if (/\bBLOCKED\b/.test(text)) return 'BLOCKED'
+  if (/\bOK\b/.test(text)) return 'OK'
+  return null
+}
+
 export async function readReviews() {
   const dateien = await listDir(PATHS.reviews, { ext: ['.md'] })
   const out = []
@@ -524,14 +598,12 @@ export async function readReviews() {
     const text = (await readText(p)) || ''
     const kap = /kapitel-(\d+)/i.exec(datei)
     const rolle = /kapitel-\d+-(.+)\.md$/i.exec(datei)
-    // Urteil: das Wort BLOCKED/OK, wie die Pruefagenten es melden.
-    const blocked = /\bBLOCKED\b/.test(text)
     out.push({
       datei,
       pfad: rel(p),
       kapitel: kap ? Number(kap[1]) : null,
       rolle: rolle ? rolle[1] : datei.replace(/\.md$/, ''),
-      urteil: blocked ? 'BLOCKED' : /\bOK\b/.test(text) ? 'OK' : null,
+      urteil: leseUrteil(text),
       ...(await statOf(p)),
     })
   }
@@ -689,9 +761,8 @@ export async function readAll() {
 /** Eine Datei unterhalb von projekt/ lesen — mit Zaun gegen Pfad-Ausbrueche. */
 export async function readProjektDatei(relativerPfad) {
   const ziel = path.resolve(REPO, relativerPfad)
-  const erlaubt = path.resolve(PROJEKT)
-  const r = path.relative(erlaubt, ziel)
-  if (r === '..' || r.startsWith('..' + path.sep) || path.isAbsolute(r)) {
+  // Pfad-Zaun ueber die zentrale Helferfunktion aus config.mjs (an genau einer Stelle definiert).
+  if (!istUnterhalb(ziel, path.resolve(PROJEKT))) {
     throw new Error(`Ausserhalb von projekt/: ${relativerPfad}`)
   }
   const text = await readText(ziel)

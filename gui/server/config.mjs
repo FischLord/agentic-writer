@@ -102,3 +102,82 @@ export const UPLOAD_KINDS = {
 }
 
 export const PORT = Number(process.env.PORT || 4173)
+
+// ---------------------------------------------------------------- Herkunfts-/Pfad-Zaeune
+//
+// Der Server ist ein LOKALES Werkzeug: nur der eigene Browser auf demselben Rechner darf ihn
+// bedienen. Diese Helfer sind bewusst rein (kein I/O), damit sie einzeln testbar sind und an
+// genau einer Stelle definiert werden — index.mjs (HTTP + WebSocket) nutzt sie beidseitig.
+
+/** Die erlaubten Ursprünge zustandsaendernder Anfragen: nur der eigene lokale Server. */
+export function erlaubteOrigins(port = PORT) {
+  return [`http://localhost:${port}`, `http://127.0.0.1:${port}`, `http://[::1]:${port}`]
+}
+
+/**
+ * Ist `host` (Host-Header, ggf. mit Port) eine Loopback-Adresse? Der Hostname allein traegt den
+ * Schutz gegen DNS-Rebinding (eine fremde Domain, die auf 127.0.0.1 zeigt, kommt hier durch das
+ * Raster). Der Port wird bewusst NICHT auf einen festen Wert gebunden — der exakte Ursprung inkl.
+ * Port ist bereits ueber die Origin-Allowlist gepinnt, und ein fester Port-Zwang wuerde nur die
+ * Ephemeral-Ports von Tests/alternativen Startports grundlos aussperren.
+ */
+function istLoopbackHost(host) {
+  if (!host) return false
+  let name = host
+  if (host.startsWith('[')) {
+    // IPv6 in Klammern, z. B. [::1]:4173
+    const zu = host.indexOf(']')
+    if (zu === -1) return false
+    name = host.slice(1, zu)
+  } else if (host.includes(':')) {
+    name = host.slice(0, host.lastIndexOf(':'))
+  }
+  return name === 'localhost' || name === '127.0.0.1' || name === '::1'
+}
+
+/**
+ * Darf eine Anfrage (HTTP-Route / WebSocket-Upgrade) mit diesen Headern laufen?
+ *
+ * Zwei Linien: (1) Ein gesetzter Origin muss der eigene lokale Ursprung sein — eine fremde Webseite
+ * schickt im Browser stets ihren EIGENEN Origin mit und faellt hier durch (CSRF-Schutz). (2) Der
+ * Host muss immer Loopback sein — das schuetzt zusaetzlich gegen DNS-Rebinding.
+ *
+ * Zwei Strenge-Grade ueber `verlangeOrigin`:
+ *   - false (Standard, LESENDE Routen): fehlt der Origin (Browser senden ihn bei Top-Level-Navigation
+ *     nicht immer, Nicht-Browser-Clients gar nicht), genuegt der Loopback-Host.
+ *   - true (MUTIERENDE Routen): fail-closed — ein FEHLENDER Origin wird strikt abgelehnt. Kein
+ *     Referer-Fallback, kein "null erlauben". So kann eine zustandsaendernde Anfrage nur laufen, wenn
+ *     der Browser nachweislich den eigenen lokalen Origin mitgeschickt hat.
+ */
+export function istErlaubteHerkunft({ origin, host } = {}, port = PORT, { verlangeOrigin = false } = {}) {
+  if (verlangeOrigin && !origin) return false
+  if (origin && !erlaubteOrigins(port).includes(origin)) return false
+  if (!istLoopbackHost(host)) return false
+  return true
+}
+
+/**
+ * Liegt `zielAbs` innerhalb (oder genau auf) `wurzelAbs`? Beide muessen bereits absolut sein.
+ * Vergleich MIT Separator: sonst zaehlte ein praefixgleicher Geschwisterordner (…/web-fremd zu
+ * …/web) faelschlich als "innerhalb" und der Zaun waere loechrig.
+ */
+export function istUnterhalb(zielAbs, wurzelAbs) {
+  return zielAbs === wurzelAbs || zielAbs.startsWith(wurzelAbs + path.sep)
+}
+
+/**
+ * Kern-Steuerdateien in der Projektwurzel, die ein Upload NIE ueberschreiben darf. Der Upload-Typ
+ * "leitfaden" schreibt mit nutzergesteuertem Basename direkt nach projekt/ und erlaubt .md — ohne
+ * diese Sperre koennte ein Upload namens status.md die echte Steuerdatei ersetzen.
+ */
+export const RESERVIERTE_PROJEKTDATEIEN = [
+  PATHS.status,
+  PATHS.vorgaben,
+  PATHS.decisions,
+  PATHS.stilprofil,
+].map((p) => path.resolve(p))
+
+/** Zeigt `zielAbs` auf eine reservierte Kern-Steuerdatei? */
+export function istReserviertesZiel(zielAbs) {
+  return RESERVIERTE_PROJEKTDATEIEN.includes(path.resolve(zielAbs))
+}

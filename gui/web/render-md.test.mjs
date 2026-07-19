@@ -73,3 +73,33 @@ test('Anker mit mehreren Claims', () => {
   assert.match(html, /Dweck 2017/)
   assert.match(html, /Müller 2020/)
 })
+
+// Regressionstest zu Finding 1: Platzhalter-Erzeugung und -Ruecksubstitution muessen exakt
+// symmetrisch sein (NUL-Rahmen). Mit dem frueheren laxeren Rueck-Muster wuerde eine gewoehnliche,
+// leerzeichenumschlossene Zahl im Kapiteltext (hier: "42 Teilnehmer") faelschlich als fremder
+// Platzhalter-Index interpretiert und durch Beleg-HTML ersetzt bzw. geloescht -- stille
+// Beleg-/Inhaltskorruption. Die 42 muss als reiner Text erhalten bleiben, waehrend der echte
+// Claim-Anker korrekt zu einem Beleg-Chip wird.
+test('Leerzeichenumschlossene Zahl im Fliesstext bleibt unangetastet, echter Beleg wird trotzdem aufgeloest', () => {
+  const html = rendereKapitel(
+    'Die Studie umfasste 42 Teilnehmer. Kapitel 2 behandelt die Theorie, S. 3 zeigt das Modell. Aussage. <!-- claim: K03-C01 -->',
+    { claims, quellen, zeigeBelege: true },
+  )
+  assert.match(html, /umfasste 42 Teilnehmer/, 'die 42 darf nicht durch Beleg-HTML ersetzt oder geloescht werden')
+  assert.match(html, /Kapitel 2 behandelt/, 'die 2 darf nicht durch Beleg-HTML ersetzt oder geloescht werden')
+  assert.match(html, /S\. 3 zeigt/, 'die 3 darf nicht durch Beleg-HTML ersetzt oder geloescht werden')
+  assert.match(html, /beleg beleg-belegt/, 'der echte Claim-Anker muss trotzdem zum Beleg-Chip werden')
+  assert.match(html, /Dweck 2017/)
+})
+
+// Ein alleinstehender Claim-Anker auf eigener Zeile darf durch zeile.trim() nicht seine
+// NUL-Umrandung verlieren (sonst greift die Ruecksubstitution nicht mehr).
+test('Alleinstehender Claim-Anker auf eigener Zeile wird trotz zeile.trim() korrekt aufgeloest', () => {
+  const html = rendereKapitel('Ein Absatz.\n<!-- claim: K03-C01 -->\nEin weiterer Absatz.', {
+    claims,
+    quellen,
+    zeigeBelege: true,
+  })
+  assert.match(html, /beleg beleg-belegt/)
+  assert.ok(!html.includes('\0'), 'kein unaufgeloester Platzhalter-Rest im Ergebnis')
+})

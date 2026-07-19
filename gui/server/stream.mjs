@@ -9,6 +9,9 @@
  *   - genau EINE result-Message beendet den Turn (is_error, Dauer, num_turns, total_cost_usd).
  *   - Hook-/Permission-Denies erscheinen als tool_result mit is_error=true (NICHT in
  *     result.permission_denials) -> Regelverstoesse zaehlen wir dort.
+ *   - Zweiter Deny-Kanal: system/permission_denied ist eine EIGENE Message (kein tool_result) fuer
+ *     NICHT-Hook-Denies (deny-Regel, dontAsk, Classifier). PreToolUse-Hook-Denies laufen weiterhin
+ *     nur ueber is_error-tool_result; dieser Zweig deckt den jeweils anderen Fall ab.
  *
  * Diese Datei kennt die GUI nicht; sie ruft nur einen emit(event)-Callback. Das haelt den
  * Motor testbar und die Uebersetzung an einer Stelle.
@@ -35,6 +38,21 @@ export function* uebersetze(msg) {
   if (type === 'system' && (sub === 'task_progress' || sub === 'tool_progress')) {
     const text = msg.message || msg.text || msg.tool || null
     if (text) yield { art: 'fortschritt', text, subagent: subagentVon(msg) }
+    return
+  }
+
+  // Zweiter Deny-Kanal: Nicht-Hook-Denies (deny-Regel, dontAsk, Classifier) kommen als eigene
+  // system-Message, nicht als is_error-tool_result. Additiv -- der is_error-Zweig unten bleibt
+  // unveraendert fuer PreToolUse-Hook-Denies.
+  if (type === 'system' && sub === 'permission_denied') {
+    yield {
+      art: 'werkzeug_ergebnis',
+      fehler: true,
+      text: msg.message || null,
+      werkzeug: msg.tool_name || null,
+      grund: msg.decision_reason || msg.decision_reason_type || null,
+      subagent: msg.agent_id || null,
+    }
     return
   }
 
