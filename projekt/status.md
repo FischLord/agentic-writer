@@ -8,7 +8,7 @@
 
 ## Aktuelle Phase
 
-`RECHERCHE` <!-- SETUP | FRAGE | GLIEDERUNG | RECHERCHE | KAPITEL | ABSCHLUSS -->
+`KAPITEL` <!-- SETUP | FRAGE | GLIEDERUNG | RECHERCHE | KAPITEL | ABSCHLUSS -->
 
 ## Tore
 
@@ -26,10 +26,10 @@
 
 ## Quellen
 
-- PDFs in `sources/`: 0
-- Im Register (`quellen-register.csv`): 0
-- Davon `CITABLE`: 0
-- Offene Suchaufträge (`suchauftraege.md`): folgen nach TOR 2 (rechercheplaner)
+- PDFs in `sources/`: 16 (echte OA-PDFs, arXiv/PLOS; Volltext-Extrakte in `sources/_text/`)
+- Im Register (`quellen-register.csv`): 16
+- Davon `CITABLE`: 16 (alle geprüft, Versions-/Auflagenhinweise in `auflage`)
+- Offene Suchaufträge (`suchauftraege.md`): abgedeckt (Kap. 2–6 belegt)
 
 ## Kapitel
 
@@ -39,4 +39,4 @@
 
 ## Nächster Schritt
 
-`rechercheplaner` → Suchaufträge; echte OA-PDFs (arXiv/OA) beschaffen → `sources/` → `/scan-quellen` → `/pruefe-quellen`.
+`/kapitel` für die Hauptkapitel (Schreibreihenfolge K2→K3→K4→K5→K6→K1→K7): argumentation (TOR 3) → exzerpt → schreibagent → Prüfung → TOR 4.

@@ -1,14 +1,196 @@
-% literatur.bib — Bibliografie für Pandoc/citeproc
-%
-% REGEL: Jeder Eintrag entspricht genau einer Quelle mit Status CITABLE im
-% research/quellen-register.csv (gleicher key). validate-citations.py prüft diese
-% Übereinstimmung beidseitig vor dem finalen Build.
-%
-% Beispiel (entfernen, sobald echte Einträge vorhanden sind):
-% @book{mustermann2020,
-%   author    = {Mustermann, Max},
-%   title     = {Beispieltitel},
-%   year      = {2020},
-%   publisher = {Beispielverlag},
-%   address   = {Musterstadt}
-% }
+% literatur.bib — generiert aus quellenpruefer (Testlauf XAI)
+
+@inproceedings{lipton2016mythos,
+  author        = {Lipton, Zachary C.},
+  title         = {The Mythos of Model Interpretability},
+  booktitle     = {2016 ICML Workshop on Human Interpretability in Machine Learning (WHI 2016)},
+  address       = {New York, NY, USA},
+  year          = {2016},
+  archivePrefix = {arXiv},
+  eprint        = {1606.03490},
+  primaryClass  = {cs.LG},
+  note          = {arXiv:1606.03490v3 [cs.LG], 6 Mar 2017}
+}
+
+@misc{doshivelez2017rigorous,
+  author        = {Doshi-Velez, Finale and Kim, Been},
+  title         = {Towards a Rigorous Science of Interpretable Machine Learning},
+  year          = {2017},
+  eprint        = {1702.08608},
+  archivePrefix = {arXiv},
+  primaryClass  = {stat.ML},
+  note          = {arXiv:1702.08608v2 [stat.ML], 2. M\"arz 2017}
+}
+
+@article{guidotti2018survey,
+  author        = {Guidotti, Riccardo and Monreale, Anna and Ruggieri, Salvatore and Turini, Franco and Pedreschi, Dino and Giannotti, Fosca},
+  title         = {A Survey of Methods for Explaining Black Box Models},
+  year          = {2018},
+  journal       = {arXiv preprint},
+  archivePrefix = {arXiv},
+  eprint        = {1802.01933},
+  primaryClass  = {cs.CY},
+  note          = {arXiv:1802.01933v3 [cs.CY], 21 Jun 2018 (vorliegende Fassung, 45 S.). Publizierte, peer-reviewte Fassung: ACM Computing Surveys 51(5), 2019 -- TBD, vom Menschen zu verifizieren; Seitenzahlen der Verlagsfassung weichen ab}
+}
+
+@article{arrieta2020xai,
+  author        = {Barredo Arrieta, Alejandro and D{\'\i}az-Rodr{\'\i}guez, Natalia and Del Ser, Javier and Bennetot, Adrien and Tabik, Siham and Barbado, Alberto and Garc{\'\i}a, Salvador and Gil-L{\'o}pez, Sergio and Molina, Daniel and Benjamins, Richard and Chatila, Raja and Herrera, Francisco},
+  title         = {Explainable Artificial Intelligence (XAI): Concepts, Taxonomies, Opportunities and Challenges toward Responsible AI},
+  journal       = {Information Fusion},
+  year          = {2020},
+  volume        = {TBD},
+  number        = {TBD},
+  pages         = {TBD},
+  publisher     = {Elsevier},
+  archivePrefix = {arXiv},
+  eprint        = {1910.10045},
+  primaryClass  = {cs.AI},
+  note          = {Vorliegende Datei ist der arXiv-Preprint v2 (arXiv:1910.10045 [cs.AI], 26 Dec 2019, 72 S.); Seitenangaben in Exzerpten beziehen sich auf diese Preprint-Fassung. Journalfassung laut Verlag Information Fusion Vol.~58 (2020), S.~82--115 -- volume/number/pages vom Menschen zu bestaetigen (nicht im gelesenen Text enthalten)}
+}
+
+@inproceedings{ribeiro2016lime,
+  author        = {Ribeiro, Marco Tulio and Singh, Sameer and Guestrin, Carlos},
+  title         = {``Why Should I Trust You?'': Explaining the Predictions of Any Classifier},
+  booktitle     = {Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining (KDD '16)},
+  year          = {2016},
+  address       = {San Francisco, CA, USA},
+  publisher     = {ACM},
+  doi           = {10.1145/2939672.2939778},
+  isbn          = {978-1-4503-4232-2},
+  pages         = {1135--1144},
+  archivePrefix = {arXiv},
+  eprint        = {1602.04938},
+  primaryClass  = {cs.LG},
+  note          = {Vorliegende Datei in sources/: arXiv-Preprint arXiv:1602.04938v3 [cs.LG], 9 Aug 2016. Achtung: Seitenzahlen von Exzerpten beziehen sich auf die 10-seitige arXiv-Fassung, NICHT auf die KDD-Proceedings-Paginierung (S. 1135--1144). Offizielle Proceedings-Seiten pages=1135--1144 aus dem arXiv-Text nicht direkt belegbar -- durch Menschen bestaetigen (TBD).}
+}
+
+@inproceedings{lundberg2017shap,
+  author        = {Lundberg, Scott M. and Lee, Su-In},
+  title         = {A Unified Approach to Interpreting Model Predictions},
+  booktitle     = {Proceedings of the 31st Conference on Neural Information Processing Systems (NIPS 2017)},
+  year          = {2017},
+  address       = {Long Beach, CA, USA},
+  pages         = {TBD},
+  archivePrefix = {arXiv},
+  eprint        = {1705.07874},
+  note          = {arXiv:1705.07874v2 [cs.AI], 25 Nov 2017; vorliegende Datei ist die arXiv-Fassung v2, paginiert S. 1--10 (nicht die NeurIPS-Proceedings-Paginierung)}
+}
+
+@article{selvaraju2017gradcam,
+  author        = {Selvaraju, Ramprasaath R. and Cogswell, Michael and Das, Abhishek and Vedantam, Ramakrishna and Parikh, Devi and Batra, Dhruv},
+  title         = {Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization},
+  year          = {2017},
+  journal       = {arXiv preprint arXiv:1610.02391},
+  eprint        = {1610.02391},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  note          = {arXiv:1610.02391v4 [cs.CV], 3 Dec 2019; vorliegende PDF: 23 S., entspricht der erweiterten IJCV-Fassung. Erstveroeffentlichung als Konferenzbeitrag IEEE Int. Conf. on Computer Vision (ICCV) 2017, erweitert im Int. Journal of Computer Vision (IJCV) 2020 — genaue Verlagsdaten (booktitle/journal, Band, Seiten) TBD durch Mensch. Seitenangaben binden an die vorliegende 23-seitige arXiv-Fassung.}
+}
+
+@inproceedings{sundararajan2017axiomatic,
+  author        = {Sundararajan, Mukund and Taly, Ankur and Yan, Qiqi},
+  title         = {Axiomatic Attribution for Deep Networks},
+  booktitle     = {Proceedings of the 34th International Conference on Machine Learning (ICML)},
+  series        = {Proceedings of Machine Learning Research (PMLR)},
+  volume        = {70},
+  year          = {2017},
+  address       = {Sydney, Australia},
+  publisher     = {PMLR},
+  pages         = {TBD},
+  archivePrefix = {arXiv},
+  eprint        = {1703.01365},
+  note          = {arXiv:1703.01365v2 [cs.LG]}
+}
+
+@article{bach2015lrp,
+  author    = {Bach, Sebastian and Binder, Alexander and Montavon, Gr\'{e}goire and Klauschen, Frederick and M\"{u}ller, Klaus-Robert and Samek, Wojciech},
+  title     = {On Pixel-Wise Explanations for Non-Linear Classifier Decisions by Layer-Wise Relevance Propagation},
+  journal   = {PLOS ONE},
+  year      = {2015},
+  volume    = {10},
+  number    = {7},
+  pages     = {e0130140},
+  doi       = {10.1371/journal.pone.0130140},
+  publisher = {Public Library of Science}
+}
+
+@article{wachter2017counterfactual,
+  author  = {Wachter, Sandra and Mittelstadt, Brent and Russell, Chris},
+  title   = {Counterfactual Explanations Without Opening the Black Box: Automated Decisions and the {GDPR}},
+  journal = {Harvard Journal of Law \& Technology},
+  year    = {2017},
+  volume  = {31},
+  number  = {2},
+  pages   = {841--887},
+  note    = {TBD: Venue/Band/Nummer/Seiten/Jahr (Druckfassung 2018) sind NICHT im vorliegenden Dateitext belegt und vom Menschen zu bestaetigen. Preprint auch als arXiv:1711.00399 verfuegbar (archivePrefix=arXiv, eprint=1711.00399). Die vorliegende Datei nutzt eigene Manuskript-Paginierung Seite 1--52 (nicht die JOLT-Druckseiten) -- Exzerpt-Seitenzahlen darauf beziehen.}
+}
+
+@misc{kim2018tcav,
+  author        = {Kim, Been and Wattenberg, Martin and Gilmer, Justin and Cai, Carrie and Wexler, James and Vi{\'e}gas, Fernanda and Sayres, Rory},
+  title         = {Interpretability Beyond Feature Attribution: Quantitative Testing with Concept Activation Vectors (TCAV)},
+  year          = {2018},
+  eprint        = {1711.11279},
+  archivePrefix = {arXiv},
+  primaryClass  = {stat.ML},
+  note          = {arXiv:1711.11279v5 [stat.ML], 7 Jun 2018. Peer-reviewed erschienen in: Proceedings of the 35th International Conference on Machine Learning (ICML), PMLR 80:2668--2677, 2018 (TBD vom Menschen zu verifizieren; nicht im PDF-Text gedruckt)}
+}
+
+@inproceedings{adebayo2018sanity,
+  author        = {Adebayo, Julius and Gilmer, Justin and Muelly, Michael and Goodfellow, Ian and Hardt, Moritz and Kim, Been},
+  title         = {Sanity Checks for Saliency Maps},
+  booktitle     = {Advances in Neural Information Processing Systems 31 (NeurIPS 2018)},
+  year          = {2018},
+  address       = {Montr\'{e}al, Canada},
+  pages         = {TBD},
+  publisher     = {TBD},
+  archivePrefix = {arXiv},
+  eprint        = {1810.03292},
+  primaryClass  = {cs.CV},
+  note          = {arXiv:1810.03292v3 [cs.CV], 6 Nov 2020; vorliegende Datei ist die arXiv-Fassung v3. Felder pages/publisher der NeurIPS-Proceedings-Fassung: TBD (Mensch ergaenzen)}
+}
+
+@inproceedings{hooker2019roar,
+  author        = {Hooker, Sara and Erhan, Dumitru and Kindermans, Pieter-Jan and Kim, Been},
+  title         = {A Benchmark for Interpretability Methods in Deep Neural Networks},
+  booktitle     = {Advances in Neural Information Processing Systems 32 (NeurIPS 2019)},
+  year          = {2019},
+  address       = {Vancouver, Canada},
+  publisher     = {TBD},
+  pages         = {TBD},
+  archivePrefix = {arXiv},
+  eprint        = {1806.10758},
+  note          = {arXiv:1806.10758v3 [cs.LG], 5 Nov 2019}
+}
+
+@misc{jacovi2020faithfulness,
+  author        = {Jacovi, Alon and Goldberg, Yoav},
+  title         = {Towards Faithfully Interpretable {NLP} Systems: How should we define and evaluate faithfulness?},
+  year          = {2020},
+  eprint        = {2004.03685},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CL},
+  note          = {arXiv:2004.03685v3 [cs.CL], 27 Apr 2020. Verlags-/Konferenzfassung (peer-reviewed) im Text nicht ausgewiesen -- vom Menschen zu pruefen (TBD, ggf. abweichende Seitenzahlen)}
+}
+
+@misc{rudin2019stop,
+  author        = {Rudin, Cynthia},
+  title         = {Stop Explaining Black Box Machine Learning Models for High Stakes Decisions and Use Interpretable Models Instead},
+  year          = {2019},
+  archivePrefix = {arXiv},
+  eprint        = {1811.10154},
+  primaryClass  = {stat.ML},
+  note          = {arXiv:1811.10154v3 [stat.ML], 22 Sep 2019. Publizierte Fassung (nicht in sources/): Nature Machine Intelligence 1 (2019), 206--215 -- TBD}
+}
+
+@article{krishna2022disagreement,
+  author        = {Krishna, Satyapriya and Han, Tessa and Gu, Alex and Wu, Steven and Jabbari, Shahin and Lakkaraju, Himabindu},
+  title         = {The Disagreement Problem in Explainable Machine Learning: A Practitioner's Perspective},
+  journal       = {Transactions on Machine Learning Research},
+  year          = {2024},
+  issn          = {2835-8856},
+  url           = {https://openreview.net/forum?id=jESY2WTZCe},
+  note          = {arXiv:2202.01602},
+  archivePrefix = {arXiv},
+  eprint        = {2202.01602},
+  primaryClass  = {cs.LG}
+}
