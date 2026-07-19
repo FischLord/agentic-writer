@@ -6,4 +6,6 @@
 
 | Datum | Tor/Thema | Entscheidung | Begründung (kurz) |
 |-------|-----------|--------------|-------------------|
-|       |           |              |                   |
+| 2026-07-19 | TOR 1 — Forschungsfrage | Freigegeben; Variante A (modalitätsübergreifender XAI-Überblick) | Testlauf; direkteste Themenentsprechung, sauber in 5 Kapitel zerlegbar, mit Kritik-Kapitel |
+| 2026-07-19 | Setup — Vorgaben | Testlauf-Defaults gesetzt (APA 7, ~40 S.) statt echtem Leitfaden | End-to-End-Test ohne reale Hochschulvorgaben |
+| 2026-07-19 | TOR 2 — Gliederung | Freigegeben; 7 Kapitel (Systematik/Funktionsweise getrennt) | Empfehlung des Architekten; klarerer roter Faden „erst Ordnung, dann Detail" |

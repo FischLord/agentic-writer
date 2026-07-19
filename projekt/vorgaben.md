@@ -1,42 +1,43 @@
 # vorgaben.md — Hochschul- und Formvorgaben
 
-> Wird von `/vorgaben` aus dem hinterlegten Leitfaden der Hochschule abgeleitet. Bis dahin ist diese
-> Datei eine Vorlage mit Platzhaltern (`TBD`). Niemals Werte raten — Lücken werden von `/vorgaben`
-> erfragt.
+> **TESTLAUF-VORGABEN.** Diese Werte sind *nicht* aus einem echten Hochschul-Leitfaden abgeleitet,
+> sondern realistische Standard-Defaults für eine deutsche Bachelorarbeit (reine Literaturarbeit),
+> gesetzt, um den End-to-End-Lauf des Systems zu testen. In einer echten Arbeit ersetzt `/vorgaben`
+> diese Werte aus dem bereitgestellten Leitfaden.
 
 ## Quelle der Vorgaben
 
-- Leitfaden-Dokument: `TBD` (Pfad/Dateiname, vom Menschen bereitgestellt)
-- Studiengang / Modul: `TBD`
-- Prüfungsordnung / Stand: `TBD`
+- Leitfaden-Dokument: — (Testlauf, kein realer Leitfaden hinterlegt)
+- Studiengang / Modul: Testlauf (generische Informatik-BA-Annahmen)
+- Prüfungsordnung / Stand: —
 
 ## Zitation
 
-- Zitiersystem: `TBD` <!-- z. B. APA 7, Deutsche Zitierweise (Fußnoten), Harvard, IEEE -->
-- Gewählte CSL-Datei: `TBD` → abzulegen unter `build/stil.csl`
-- Quellenverzeichnis-Titel: `TBD` <!-- z. B. „Literaturverzeichnis" -->
+- Zitiersystem: APA 7 (Autor-Jahr)
+- Gewählte CSL-Datei: `apa.csl` → abzulegen unter `build/stil.csl`
+- Quellenverzeichnis-Titel: „Literaturverzeichnis"
 
 ## Umfang
 
-- Gesamtumfang: `TBD` <!-- Seiten oder Wörter; Grundlage für das Kapitelbudget in gliederung.md -->
-- Zählweise: `TBD` <!-- nur Fließtext / inkl. Fußnoten / Zeichen mit/ohne Leerzeichen -->
+- Gesamtumfang: ca. 40 Seiten Fließtext (≈ 11.000 Wörter) — Grundlage für das Kapitelbudget in `gliederung.md`
+- Zählweise: nur Fließtext (ohne Deckblatt, Verzeichnisse, Anhang)
 
 ## Form
 
-- Schriftart / -größe: `TBD`
-- Zeilenabstand: `TBD`
-- Ränder: `TBD`
-- Seitennummerierung: `TBD`
+- Schriftart / -größe: Times New Roman 12 pt (bzw. Arial 11 pt)
+- Zeilenabstand: 1,5
+- Ränder: links 3 cm, rechts 2 cm, oben/unten 2,5 cm
+- Seitennummerierung: arabisch ab Einleitung
 - Sprache: Deutsch
-- Geschlechtergerechte Sprache: `TBD` <!-- Vorgabe der Hochschule, falls vorhanden -->
+- Geschlechtergerechte Sprache: durchgehend, geschlechtsneutrale Formulierungen bevorzugt
 
 ## Struktur-/Abgabevorgaben
 
-- Pflichtbestandteile: `TBD` <!-- Deckblatt, Inhaltsverzeichnis, Abstract, … -->
-- Eigenständigkeitserklärung: `TBD` <!-- Wortlaut/Vorlage, KI-Nutzungserklärung falls gefordert -->
-- Abgabeformat: `TBD` <!-- PDF / gedruckt / beides -->
+- Pflichtbestandteile: Deckblatt, Inhaltsverzeichnis, (optional Abstract), Einleitung, Hauptteil, Fazit, Literaturverzeichnis, Eigenständigkeitserklärung
+- Eigenständigkeitserklärung: erforderlich (inkl. KI-Nutzungserklärung)
+- Abgabeformat: PDF
 
 ## Erlaubter KI-Einsatz
 
-- Regelung der Hochschule: `TBD`
-- Dokumentationspflicht: `TBD`
+- Regelung der Hochschule: KI als Hilfsmittel zulässig, Kennzeichnungspflicht (Testannahme)
+- Dokumentationspflicht: KI-Nutzung im Anhang dokumentieren (aus `decisions.md` + Agent-Logs ableitbar)
