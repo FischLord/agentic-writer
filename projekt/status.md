@@ -35,8 +35,8 @@
 
 | Kapitel | Claim-Plan (TOR 3) | geschrieben | geprüft | freigegeben (TOR 4) |
 |---------|--------------------|-------------|---------|---------------------|
-| —       | —                  | —           | —       | —                   |
+| 2 — Grundlagen | ✅ 2026-07-19 | ✅ 1424 W., 12 Belege | ✅ 3 Reviews, alle OK | ⏳ TOR 4 offen (Lauf abgebrochen, siehe unten) |
 
 ## Nächster Schritt
 
-`/kapitel` für die Hauptkapitel (Schreibreihenfolge K2→K3→K4→K5→K6→K1→K7): argumentation (TOR 3) → exzerpt → schreibagent → Prüfung → TOR 4.
+Kapitel 2 ist **inhaltlich fertig und geprüft** (`chapters/02-grundlagen.md`; alle 3 Prüfberichte OK), TOR 4 wurde aber **nicht erreicht**: Der headless GUI-`/kapitel`-Lauf geriet nach den Reviews in eine **Endlosschleife** auf `claim-register.csv` (Token-Runaway ~8,8 M) und wurde sauber über die GUI abgebrochen (`ABGEBROCHEN`). **Nächster Schritt:** Kapitel 2 manuell an TOR 4 abnehmen (Kapitel + Reviews liegen vor); dann Kap. 3→4→5→6→1→7. **Vor weiteren headless Läufen**: Token-/Schleifen-Budget-Guard in die GUI-Engine (siehe Handoff `gui/TESTLAUF-BEFUNDE.md`).

@@ -109,29 +109,43 @@ export const PORT = Number(process.env.PORT || 4173)
 // bedienen. Diese Helfer sind bewusst rein (kein I/O), damit sie einzeln testbar sind und an
 // genau einer Stelle definiert werden — index.mjs (HTTP + WebSocket) nutzt sie beidseitig.
 
-/** Die erlaubten Ursprünge zustandsaendernder Anfragen: nur der eigene lokale Server. */
+// Optionaler, opt-in Test-/Deployment-Schalter: eine ZUSAETZLICHE erlaubte Herkunft (Origin+Host),
+// z. B. fuer einen Reverse-Proxy oder einen Browser in einem Container (host.docker.internal). LEER
+// im Standard -> die Loopback-Haertung bleibt unveraendert. Beispiel:
+//   GUI_EXTRA_ORIGIN=http://host.docker.internal:4173
+const EXTRA_ORIGIN = (process.env.GUI_EXTRA_ORIGIN || '').trim()
+function extraHostname() {
+  if (!EXTRA_ORIGIN) return null
+  try { return new URL(EXTRA_ORIGIN).hostname } catch { return null }
+}
+
+/** Die erlaubten Ursprünge zustandsaendernder Anfragen: nur der eigene lokale Server (plus optional
+ * eine per GUI_EXTRA_ORIGIN freigegebene Zusatz-Herkunft). */
 export function erlaubteOrigins(port = PORT) {
-  return [`http://localhost:${port}`, `http://127.0.0.1:${port}`, `http://[::1]:${port}`]
+  const basis = [`http://localhost:${port}`, `http://127.0.0.1:${port}`, `http://[::1]:${port}`]
+  if (EXTRA_ORIGIN) basis.push(EXTRA_ORIGIN)
+  return basis
+}
+
+/** Extrahiert den reinen Hostnamen aus einem Host-Header (ggf. mit Port / IPv6 in Klammern). */
+function hostnameVon(host) {
+  if (!host) return null
+  if (host.startsWith('[')) {
+    // IPv6 in Klammern, z. B. [::1]:4173
+    const zu = host.indexOf(']')
+    return zu === -1 ? null : host.slice(1, zu)
+  }
+  if (host.includes(':')) return host.slice(0, host.lastIndexOf(':'))
+  return host
 }
 
 /**
  * Ist `host` (Host-Header, ggf. mit Port) eine Loopback-Adresse? Der Hostname allein traegt den
  * Schutz gegen DNS-Rebinding (eine fremde Domain, die auf 127.0.0.1 zeigt, kommt hier durch das
- * Raster). Der Port wird bewusst NICHT auf einen festen Wert gebunden — der exakte Ursprung inkl.
- * Port ist bereits ueber die Origin-Allowlist gepinnt, und ein fester Port-Zwang wuerde nur die
- * Ephemeral-Ports von Tests/alternativen Startports grundlos aussperren.
+ * Raster). Der Port wird bewusst NICHT auf einen festen Wert gebunden.
  */
 function istLoopbackHost(host) {
-  if (!host) return false
-  let name = host
-  if (host.startsWith('[')) {
-    // IPv6 in Klammern, z. B. [::1]:4173
-    const zu = host.indexOf(']')
-    if (zu === -1) return false
-    name = host.slice(1, zu)
-  } else if (host.includes(':')) {
-    name = host.slice(0, host.lastIndexOf(':'))
-  }
+  const name = hostnameVon(host)
   return name === 'localhost' || name === '127.0.0.1' || name === '::1'
 }
 
@@ -152,7 +166,8 @@ function istLoopbackHost(host) {
 export function istErlaubteHerkunft({ origin, host } = {}, port = PORT, { verlangeOrigin = false } = {}) {
   if (verlangeOrigin && !origin) return false
   if (origin && !erlaubteOrigins(port).includes(origin)) return false
-  if (!istLoopbackHost(host)) return false
+  const extra = extraHostname()
+  if (!istLoopbackHost(host) && !(extra && hostnameVon(host) === extra)) return false
   return true
 }
 
