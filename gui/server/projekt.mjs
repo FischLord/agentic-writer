@@ -898,7 +898,11 @@ export async function readAll() {
     builds,
     setup,
     abgleich,
-    cslEmpfehlung: findeCslEmpfehlung(vorgabenMd),
+    // Nur eine ECHTE Empfehlung zeigen (vorgaben.md tatsaechlich von /vorgaben ausgefuellt) -- die
+    // unausgefuellte Vorlage nennt in ihrem generischen Zielpfad-Hinweis ("-> abzulegen unter
+    // build/stil.csl") selbst schon eine .csl-Datei, die faelschlich als Empfehlung gelesen wuerde
+    // (Testlauf-Befund: Fehlalarm im Standardzustand jedes neuen Projekts, vor dem ersten /vorgaben).
+    cslEmpfehlung: setup.vorgaben ? findeCslEmpfehlung(vorgabenMd) : null,
     projektPfad: rel(PROJEKT),
   }
 }

@@ -286,6 +286,47 @@ test('gescheiterter Lauf wird sichtbar (nicht spurlos verschwunden)', () => {
   // Kein aktiver Lauf, aber der Fehler muss in der Buehne erscheinen
   assert.match(dom.getElementById('buehne-titel').textContent, /Kapitel 3/)
   assert.match(dom.getElementById('verlauf').textContent, /nicht abgeschlossen|beendet/)
+  // Der "Schliessen"-Knopf muss tatsaechlich im DOM stehen (nicht nur erzeugt, aber nie angehaengt)
+  // und beim Klick die Box entfernen -- sonst bleibt er ein funktionsloser Blindtext.
+  const schliessen = [...dom.getElementById('verlauf').querySelectorAll('button')]
+    .find((b) => b.textContent.includes('Schließen'))
+  assert.ok(schliessen, 'Schliessen-Knopf muss im DOM erreichbar sein')
+  schliessen.click()
+  assert.equal(dom.getElementById('buehne-titel').textContent, 'Bereit', 'nach dem Klick gilt der Fehler als gesehen')
+})
+
+// Regression (Testlauf-Befund, 2026-07-20): ein Fehllauf, der DURCHGEHEND live mitverfolgt wurde
+// (kein Reconnect dazwischen), darf den Buehnen-Titel nicht dauerhaft festhalten -- sonst
+// ueberschreibt er noch den Titel eines VIEL SPAETEREN, erfolgreichen Laufs. Ursache war, dass die
+// frischNachVerbindungsaufbau-Aenderung (Fix des "Endscreen blitzt nur kurz auf"-Befunds)
+// verlaufPuffer im live-verfolgten Fall nicht mehr leerte -- die alte "!verlaufPuffer.length"-Pruefung
+// der Fehlerbox griff dadurch nie mehr, letzterFehlerRunId wurde nie gesetzt.
+test('Regression: live mitverfolgter Fehllauf haengt Buehnen-Titel nicht dauerhaft fest', () => {
+  const p = leererProjekt()
+  speise({ projekt: p, runs: [{ id: 'run_fehl', art: 'kapitel', titel: 'Kapitel 7', kapitel: 7, zustand: 'LAEUFT', tor: null }] })
+  laufEreignis({ seq: 1, art: 'ende', runId: 'run_fehl', fehler: true, dauerMs: 500 })
+  assert.match(dom.getElementById('verlauf').textContent, /Mit Fehler beendet/)
+
+  // Server broadcastet 'zustand' nach 'lauf_ende' ohnehin -- OHNE Reconnect dazwischen.
+  const runFehlerZustand = {
+    id: 'run_fehl', art: 'kapitel', titel: 'Kapitel 7', kapitel: 7, zustand: 'FEHLER',
+    fehler: 'roh', fehlerAnzeige: 'Es ist ein technischer Fehler aufgetreten.', tor: null,
+  }
+  speise({ projekt: p, runs: [runFehlerZustand] })
+  assert.equal(dom.getElementById('buehne-titel').textContent, 'Bereit', 'live mitverfolgter Fehler gilt sofort als gesehen')
+
+  // Ein spaeterer, ERFOLGREICHER Lauf startet und beendet ebenfalls live.
+  speise({ projekt: p, runs: [{ id: 'run_ok', art: 'vorgaben', titel: 'Vorgaben einlesen', zustand: 'LAEUFT', tor: null }] })
+  laufEreignis({ seq: 1, art: 'ende', runId: 'run_ok', kostenUsd: 0.01, turns: 1 })
+  speise({
+    projekt: p,
+    runs: [runFehlerZustand, { id: 'run_ok', art: 'vorgaben', titel: 'Vorgaben einlesen', zustand: 'FERTIG', tor: null }],
+  })
+  assert.equal(
+    dom.getElementById('buehne-titel').textContent,
+    'Bereit',
+    'darf nicht auf dem laengst erledigten Fehllauf haengen bleiben, nachdem ein spaeterer Lauf erfolgreich war',
+  )
 })
 
 // Regressionstest zu Befund 3 (Frontend-Review): die Fehlerkarte darf nur noch die
@@ -666,6 +707,32 @@ test('Naechster Schritt: "Ueberspringen, später nachholen" führt trotz fehlend
   assert.equal(dom.getElementById('thema-overlay').hidden, false, 'Klick muss das Forschungsfrage-Overlay öffnen')
 })
 
+// Regression: derselbe "Ueberspringen"-Knopf darf NICHT mehr erscheinen, sobald TOR 1
+// (Forschungsfrage) bereits freigegeben ist -- sonst reisst ein Klick die genehmigte
+// Forschungsfrage wieder auf (neuer Lauf, neue Tor-Entscheidung noetig), obwohl der eigentlich
+// naechste Schritt die Gliederung waere. Die alte if-else-Kette pruefte "kein Stilprofil" VOR
+// "TOR 1 offen" und blieb dadurch unabhaengig vom Tor-Status auf dem Stilprofil-Zweig haengen.
+test('Regression: "Ueberspringen"-Knopf verschwindet nach TOR-1-Freigabe (reisst Forschungsfrage nicht wieder auf)', () => {
+  const p = leererProjekt()
+  p.setup = { ...p.setup, vorgaben: true, stilprofil: false, stilreferenzen: [] }
+  p.status.tore = [
+    { nummer: 1, freigegeben: true, datum: '2026-07-18' },
+    { nummer: 2, freigegeben: false, datum: null },
+    { nummer: 3, freigegeben: false, datum: null },
+    { nummer: 4, freigegeben: false, datum: null },
+  ]
+  speise({ projekt: p, runs: [] })
+
+  assert.match(
+    dom.getElementById('naechster-schritt-text').textContent,
+    /Gliederung/,
+    'muss trotz fehlendem Stilprofil zur Gliederung weitergehen, TOR 1 ist schon durch',
+  )
+  const knoepfe = [...dom.querySelectorAll('#naechster-schritt-knopf button')]
+  const skip = knoepfe.find((b) => b.textContent.includes('Überspringen'))
+  assert.equal(skip, undefined, 'Skip-Knopf darf nach TOR 1 nicht mehr erscheinen')
+})
+
 // Regressionstest zu einem Testlauf-Befund: der CSL-Setup-Punkt hatte weder Hinweis noch
 // Aktions-Knopf, obwohl /vorgaben die Empfehlung (Zitierstil -> CSL-Datei) bereits kennt und in
 // vorgaben.md konkret benennt. Der Nutzer musste sie selbst wiederfinden.
@@ -677,4 +744,47 @@ test('CSL-Setup-Punkt zeigt die aus vorgaben.md ausgelesene Empfehlung', () => {
   const zeile = [...dom.querySelectorAll('#setup li')].find((z) => z.textContent.includes('Zitierstil'))
   assert.ok(zeile, 'CSL-Setup-Punkt muss existieren')
   assert.match(zeile.textContent, /Empfehlung aus vorgaben\.md: deutsche-gesellschaft-fur-psychologie\.csl/)
+})
+
+// Regression (Testlauf-Befund, 2026-07-20): renderLaufAnzeige() haengte fuer den aktiven Zweig
+// vollstaendig an einem WS-'zustand'-Broadcast, den der Server aber nur bei 'ende'/'tor'/
+// 'lauf_ende'/'abgebrochen' verschickt -- NIE beim Start. Der Start-POST loest sich (fire-and-
+// forget serverseitig) fast sofort auf, aktionLaeuft faellt dadurch schon zurueck, bevor je ein
+// 'zustand'-Broadcast kam -- die Anzeige verschwand fuer die GESAMTE tatsaechliche Laufzeit, statt
+// wie beworben "durchgaengig sichtbar" zu bleiben.
+test('Regression: Lauf-Anzeige bleibt waehrend der gesamten Laufzeit sichtbar, nicht nur beim Klick', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/aktion')) {
+      return { ok: true, json: async () => ({ ok: true, run: { id: 'run_glied', titel: 'Gliederung entwerfen' } }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.setup = { vorgaben: true, stilprofil: true, csl: true, referenceDocx: false, stilreferenzen: ['a.md'], forschungsfrage: true, gliederung: false }
+    p.status.tore = [
+      { nummer: 1, freigegeben: true, datum: '2026-07-01' },
+      { nummer: 2, freigegeben: false, datum: null },
+      { nummer: 3, freigegeben: false, datum: null },
+      { nummer: 4, freigegeben: false, datum: null },
+    ]
+    speise({ projekt: p, runs: [] })
+
+    const btn = dom.querySelector('#naechster-schritt-knopf button')
+    assert.ok(btn, 'Aktions-Knopf fuer Gliederung muss existieren')
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    // Der Start-POST ist bereits aufgeloest, kein 'zustand'-Broadcast ist in der Zwischenzeit
+    // eingetroffen -- genau das Fenster, in dem die Anzeige vorher schon wieder verschwand.
+    assert.equal(dom.getElementById('lauf-anzeige').hidden, false, 'Lauf-Anzeige muss waehrend der Laufzeit sichtbar bleiben')
+    assert.match(dom.getElementById('lauf-anzeige-text').textContent, /Gliederung entwerfen/)
+
+    // Terminal-Ereignis trifft ein, weiterhin ohne 'zustand'-Broadcast.
+    laufEreignis({ art: 'lauf_ende', runId: 'run_glied', zustand: 'FERTIG' })
+    assert.equal(dom.getElementById('lauf-anzeige').hidden, true, 'Anzeige muss nach Laufende wieder verschwinden')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
 })

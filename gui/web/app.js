@@ -15,7 +15,12 @@ const el = (tag, cls, text) => {
 }
 
 let zustand = null // { projekt, runs }
-let aktiverRun = null // Lauf, der laeuft oder an einem Tor wartet
+let aktiverRun = null // Lauf, der laeuft oder an einem Tor wartet (autoritativ, aus 'zustand'-Broadcast)
+// Optimistischer Platzhalter zwischen erfolgreichem Start-POST und dem naechsten autoritativen Signal:
+// der Server broadcastet 'zustand' NUR bei 'ende'/'tor'/'lauf_ende'/'abgebrochen' -- bei einem langen
+// Lauf (z. B. /kapitel mit mehreren Subagenten) faende ohne dies ueber Minuten kein Update statt und
+// die Kopfzeilen-Anzeige waere die ganze Laufzeit ueber unsichtbar (Testlauf-Befund).
+let lokalerLauf = null // { id, titel } oder null
 let sitzungTokens = { input: 0, output: 0 }
 
 // ---------------------------------------------------------------- WebSocket
@@ -73,10 +78,15 @@ function verbinde() {
         // (Testlauf-Befund: "Endscreen blitzt nur kurz auf").
         if (!nochAktiv && frischNachVerbindungsaufbau) {
           verlaufPuffer.length = 0
+          verlaufPufferRunId = null
           $('verlauf').innerHTML = ''
           renderBuehne()
         }
       }
+      // Eine 'zustand'-Momentaufnahme ist immer autoritativ: der lokale Optimismus (Klick schon
+      // gesendet, WS-Bestaetigung/Terminal-Ereignis aber noch nicht angekommen) hat damit ausgedient.
+      lokalerLauf = null
+      renderLaufAnzeige()
     } else if (m.kanal === 'lauf') {
       // Ein Live-Ereignis traf ein -- ab jetzt gilt der aktuell verfolgte Lauf als luecken- los
       // beobachtet, bis zum naechsten (Re-)Connect (s. frischNachVerbindungsaufbau oben).
@@ -102,6 +112,7 @@ function verbinde() {
       // dedupliziert werden. Auch hier gilt: gehoert die Historie zu einer anderen runId als
       // zuvor verfolgt, zaehlt nur ihr eigener Hochwasserstand -- letzteSeqRunId entsprechend setzen.
       verlaufPuffer.length = 0
+      verlaufPufferRunId = m.runId != null ? m.runId : null
       $('verlauf').innerHTML = ''
       letzteSeq = -1
       letzteSeqRunId = m.runId != null ? m.runId : null
@@ -159,6 +170,9 @@ function renderLaufAnzeige() {
     text.textContent = aktiverRun.zustand === 'WARTET_AUF_TOR'
       ? `wartet: „${aktiverRun.titel}"`
       : `läuft: „${aktiverRun.titel}"`
+  } else if (lokalerLauf) {
+    box.hidden = false
+    text.textContent = `läuft: „${lokalerLauf.titel}"`
   } else if (aktionLaeuft) {
     box.hidden = false
     text.textContent = 'wird gestartet …'
@@ -228,9 +242,14 @@ function renderNaechsterSchritt(p) {
   const tore = Object.fromEntries(p.status.tore.map((t) => [t.nummer, t.freigegeben]))
   let empf = null
 
+  // Stilprofil ist laut CLAUDE.md kein Tor und keine Voraussetzung (starteForschungsfrage() haengt
+  // serverseitig nicht davon ab) -- die Empfehlung darf hier also NIE zurueck zu "Stilprofil
+  // erstellen" springen, sobald TOR 1 schon freigegeben ist. Sonst reisst der Skip-Knopf unten
+  // (stilNochOffen) eine bereits genehmigte Forschungsfrage wieder auf, weil dieselbe Empfehlung
+  // "was: 'forschungsfrage'" erneut aktiviert wird (Testlauf-Befund).
   if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch, dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
-  else if (!s.stilprofil && !(s.stilreferenzen || []).length) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', upload: { kind: 'stilreferenz', text: 'Eigene Texte hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
-  else if (!s.stilprofil) empf = { text: 'Deine Texte liegen bereit. Jetzt kann ich dein Stilprofil erstellen.', was: 'stilprofil', label: 'Stilprofil erstellen' }
+  else if (!tore[1] && !s.stilprofil && !(s.stilreferenzen || []).length) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', upload: { kind: 'stilreferenz', text: 'Eigene Texte hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
+  else if (!tore[1] && !s.stilprofil) empf = { text: 'Deine Texte liegen bereit. Jetzt kann ich dein Stilprofil erstellen.', was: 'stilprofil', label: 'Stilprofil erstellen' }
   else if (!tore[1]) empf = { text: 'Als Erstes: deine Forschungsfrage. Erst die Frage, dann die Struktur.', was: 'forschungsfrage', label: 'Forschungsfrage beginnen', overlay: 'thema' }
   else if (!tore[2]) empf = { text: 'Die Frage steht. Jetzt die grobe Gliederung entwerfen.', was: 'gliederung', label: 'Gliederung entwerfen' }
   else if (p.quellen.anzahlDateien === 0) empf = { text: 'Lade jetzt echte PDFs zu deinem Thema hoch (rechts) und sichte sie.', was: null, label: null }
@@ -560,7 +579,8 @@ function renderDokumente(p) {
 // ---------------------------------------------------------------- Bühne & Live-Stream
 
 const verlaufPuffer = [] // { art, ... } des aktiven Laufs
-let letzterFehlerRunId = null // welcher FEHLER-Lauf schon weggeklickt wurde
+let verlaufPufferRunId = null // zu welchem Lauf verlaufPuffer gerade gehoert
+let letzterFehlerRunId = null // welcher FEHLER-Lauf schon "gesehen" ist (weggeklickt oder live verfolgt)
 function renderBuehne() {
   const leer = $('buehne-leer')
   const torBox = $('tor-box')
@@ -573,6 +593,13 @@ function renderBuehne() {
     status.innerHTML = ''
     // Zuletzt gescheiterten Lauf sichtbar machen — sonst verschwindet ein Fehler spurlos.
     const gescheitert = (zustand.runs || []).find((r) => r.zustand === 'FEHLER')
+    // Wurde dieser Fehllauf live mitverfolgt, steht "✕ ... beendet" schon im Verlauf darunter --
+    // dann gilt er als gesehen, ohne dass die Box/der Schliessen-Knopf noetig waeren. Ohne diese
+    // Unterscheidung blieb der Titel dauerhaft auf einem laengst erledigten Fehllauf haengen und
+    // ueberschrieb noch den Titel spaeterer, erfolgreicher Laeufe (Regression, Testlauf-Befund).
+    if (gescheitert && letzterFehlerRunId !== gescheitert.id && verlaufPufferRunId === gescheitert.id) {
+      letzterFehlerRunId = gescheitert.id
+    }
     if (gescheitert && letzterFehlerRunId !== gescheitert.id) {
       $('buehne-titel').textContent = gescheitert.titel
       leer.hidden = true
@@ -590,12 +617,10 @@ function renderBuehne() {
         letzterFehlerRunId = gescheitert.id // nicht erneut zeigen
         renderBuehne()
       }
-      // Nur zeigen, wenn der Verlauf nicht ohnehin denselben Fehler enthaelt.
+      box.append(btn)
       const verlauf = $('verlauf')
-      if (!verlaufPuffer.length) {
-        verlauf.innerHTML = ''
-        verlauf.append(box)
-      }
+      verlauf.innerHTML = ''
+      verlauf.append(box)
       return
     }
     $('buehne-titel').textContent = 'Bereit'
@@ -788,6 +813,12 @@ function verarbeiteLaufEreignis(m) {
   }
   if (['lauf_ende', 'abgebrochen', 'tor_entschieden'].includes(m.art)) {
     if (m.art === 'tor_entschieden') verlaufPuffer.length = 0
+    if (['lauf_ende', 'abgebrochen'].includes(m.art)) {
+      // Terminal fuer diesen Lauf -- der optimistische Platzhalter hat ausgedient (der naechste
+      // 'zustand'-Broadcast, der ohnehin gleich folgt, ist ab jetzt wieder autoritativ).
+      lokalerLauf = null
+      renderLaufAnzeige()
+    }
     return
   }
 
@@ -820,6 +851,7 @@ function verarbeiteLaufEreignis(m) {
   }
   if (zeile) {
     verlaufPuffer.push(m)
+    if (m.runId != null) verlaufPufferRunId = m.runId
     verlauf.append(zeile)
     verlauf.scrollTop = verlauf.scrollHeight
   }
@@ -856,7 +888,8 @@ async function aktion(body) {
   letzteSeq = -1
   letzteSeqRunId = null
   try {
-    await api('/api/aktion', body)
+    const antwort = await api('/api/aktion', body)
+    if (antwort?.run) lokalerLauf = { id: antwort.run.id, titel: antwort.run.titel }
   } catch (e) {
     alert(e.message)
   } finally {

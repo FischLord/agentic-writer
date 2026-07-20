@@ -334,7 +334,9 @@ function upload(req, res, url) {
     return sendJson(res, 400, { fehler: 'Upload erwartet multipart/form-data.' })
   }
 
-  const gespeichert = []
+  const gespeichert = [] // repo-relative Pfade, fuer die Erfolgsantwort
+  const geschriebenAbs = [] // dieselben Dateien als Absolutpfad, fuer den Rollback bei Fehler
+  const zielPfade = new Set() // bereits in diesem Batch vergebene Zielpfade (Kollisions-Schutz)
   const schreibvorgaenge = [] // je Datei ein Promise, dessen Ende wir vor der Antwort abwarten
   let fehler = null
   let beantwortet = false
@@ -343,6 +345,10 @@ function upload(req, res, url) {
     beantwortet = true
     sendJson(res, code, obj)
   }
+  // Ein Mehrfach-Upload ist alles-oder-nichts: schlaegt eine Datei im Batch fehl, waeren bereits
+  // geschriebene Dateien sonst still auf der Platte, obwohl der Client "fehlgeschlagen" meldet.
+  const rollback = () =>
+    Promise.all(geschriebenAbs.map((abs) => fsp.rm(abs, { force: true }).catch(() => {})))
 
   bb.on('file', (_name, stream, info) => {
     const ext = path.extname(info.filename || '').toLowerCase()
@@ -367,6 +373,14 @@ function upload(req, res, url) {
       stream.resume()
       return
     }
+    // Zwei Teile desselben Batches auf denselben Zielpfad wuerden mit zwei unabhaengigen
+    // createWriteStream um dieselbe Datei wettlaufen und sie still gegenseitig ueberschreiben.
+    if (zielPfade.has(zielAbs)) {
+      fehler = `Mehrere ausgewaehlte Dateien heissen "${zielName}" — bitte eindeutige Dateinamen verwenden.`
+      stream.resume()
+      return
+    }
+    zielPfade.add(zielAbs)
     fs.mkdirSync(conf.dir, { recursive: true })
     const out = fs.createWriteStream(ziel)
     // Ein Schreibvorgang: auf sein Ende (Flush) warten, damit wir nie Erfolg melden, bevor die Datei
@@ -386,6 +400,7 @@ function upload(req, res, url) {
         )
       }
       gespeichert.push(P.rel(ziel))
+      geschriebenAbs.push(ziel)
     })()
     schreibvorgaenge.push(vorgang)
   })
@@ -394,9 +409,13 @@ function upload(req, res, url) {
     try {
       await Promise.all(schreibvorgaenge)
     } catch (e) {
+      await rollback()
       return antworte(400, { fehler: String(e?.message || e) })
     }
-    if (fehler) return antworte(400, { fehler })
+    if (fehler) {
+      await rollback()
+      return antworte(400, { fehler })
+    }
     broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
     antworte(200, { ok: true, gespeichert })
   })

@@ -7,24 +7,30 @@
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <div id="verbindung" class="verbindung getrennt" hidden>
-      Keine Verbindung zum Server. Läuft <code>npm start</code> noch?
-    </div>
+    <!-- Gemeinsamer sticky-Container: verbindung und kopf sticken zusammen im normalen Fluss
+         gestapelt, statt als zwei unabhaengige sticky-Geschwister mit gleichem top:0 um dieselbe
+         Viewport-Position zu konkurrieren (Testlauf-Befund: Verbindungsbanner verdeckte die Lauf-
+         Anzeige bei WS-Reconnect waehrend eines langen Laufs). -->
+    <div class="kopf-bereich">
+      <div id="verbindung" class="verbindung getrennt" hidden>
+        Keine Verbindung zum Server. Läuft <code>npm start</code> noch?
+      </div>
 
-    <header class="kopf">
-      <div class="kopf-titel">
-        <h1>Deine wissenschaftliche Arbeit</h1>
-        <p id="kopf-phase" class="kopf-phase" aria-live="polite">…</p>
-      </div>
-      <div class="kopf-rechts">
-        <span id="lauf-anzeige" class="lauf-anzeige" hidden aria-live="polite">
-          <span class="puls"></span>
-          <span id="lauf-anzeige-text"></span>
-        </span>
-        <span id="kosten" class="kosten" title="Verbrauchte Token in dieser Sitzung"></span>
-        <button id="theme-schalter" class="icon-knopf" title="Hell/Dunkel umschalten" aria-label="Hell/Dunkel umschalten">◐</button>
-      </div>
-    </header>
+      <header class="kopf">
+        <div class="kopf-titel">
+          <h1>Deine wissenschaftliche Arbeit</h1>
+          <p id="kopf-phase" class="kopf-phase" aria-live="polite">…</p>
+        </div>
+        <div class="kopf-rechts">
+          <span id="lauf-anzeige" class="lauf-anzeige" hidden aria-live="polite">
+            <span class="puls"></span>
+            <span id="lauf-anzeige-text"></span>
+          </span>
+          <span id="kosten" class="kosten" title="Verbrauchte Token in dieser Sitzung"></span>
+          <button id="theme-schalter" class="icon-knopf" title="Hell/Dunkel umschalten" aria-label="Hell/Dunkel umschalten">◐</button>
+        </div>
+      </header>
+    </div>
 
     <!-- Diskrepanz-Banner: was am Dateisystem nicht zum Status passt -->
     <div id="abgleich" class="abgleich" hidden></div>

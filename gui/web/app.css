@@ -95,19 +95,24 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* --- Kopf-Bereich (verbindung + kopf gemeinsam sticky, s. index.html-Kommentar) --- */
+/* Sticky: der Lauf-Indikator (s. .lauf-anzeige) muss durchgaengig sichtbar bleiben, auch wenn die
+   linke Spalte (viele Kapitel) die Seite laenger als den Bildschirm macht. Beide Kinder stapeln sich
+   im normalen Fluss (verbindung ueber kopf) und stecken zusammen als EIN Block -- kein z-index-
+   Wettlauf zwischen zwei unabhaengigen sticky-Elementen mehr. */
+.kopf-bereich {
+  position: sticky; top: 0; z-index: 50;
+}
+
 /* --- Verbindungsbanner --- */
 .verbindung {
-  position: sticky; top: 0; z-index: 50;
   padding: 0.6rem 1rem; text-align: center; font-weight: 600;
   background: var(--fehler-bg); color: var(--fehler);
   border-bottom: 1px solid var(--fehler);
 }
 
 /* --- Kopf --- */
-/* Sticky: der Lauf-Indikator (s. .lauf-anzeige) muss durchgaengig sichtbar bleiben, auch wenn die
-   linke Spalte (viele Kapitel) die Seite laenger als den Bildschirm macht. */
 .kopf {
-  position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; justify-content: space-between;
   padding: 1rem 1.5rem; gap: 1rem;
   background: var(--flaeche); border-bottom: 1px solid var(--rand);

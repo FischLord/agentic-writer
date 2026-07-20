@@ -110,6 +110,54 @@ umgesetzt — Details siehe Git-Historie/Diff dieser Runde, hier nur die Kurzfas
 11 neue Tests (5 serverseitig für die neuen Parser, 6 clientseitig), Suite jetzt bei **164 GUI-Tests**
 grün.
 
+**Update (2026-07-20, adversarielle Nachprüfung der 8 Fixes — 7 echte Regressionen behoben):** Ein
+14-Agenten-Workflow hat die obigen 8 Fixes gegenprüfen lassen (Review + unabhängige Verifikation je
+Befund, mit Code-Nachweis und teils empirischer Reproduktion). Ergebnis: 7 von 7 gemeldeten Verdachtsfällen
+bestätigt real, alle behoben:
+- **Upload-Race bei gleichnamigen Dateien**: der neue Mehrfach-Leitfaden-Upload (F1) ließ zwei
+  gleichnamige Dateien in einem Batch unabhängig auf denselben Pfad schreiben (`createWriteStream`
+  zweimal auf dasselbe Ziel) — stiller Datenverlust, empirisch reproduziert (8-MB-Datei komplett vom
+  zweiten Stream überschrieben, Server meldete `ok`). Jetzt: Namenskollision innerhalb eines Batches
+  wird wie jeder andere Validierungsfehler behandelt (klare Fehlermeldung, kein Schreibversuch).
+- **Kein Alles-oder-nichts bei Mehrfach-Upload**: eine ungültige Datei im selben Batch ließ den
+  Client „Upload fehlgeschlagen" für den gesamten Batch melden, obwohl gültige Dateien vorher bereits
+  auf die Platte geschrieben worden waren (kein Rollback). Jetzt: bereits geschriebene Dateien werden
+  bei jedem Batch-Fehler zurückgerollt (`rollback()`), die Fehlermeldung stimmt wieder mit dem
+  tatsächlichen Zustand überein.
+- **Root-Cause-Fix des F5-Fixes selbst**: die `frischNachVerbindungsaufbau`-Unterscheidung (oben)
+  behielt bei einem live mitverfolgten Fehllauf den Verlaufspuffer bei — dadurch griff die alte
+  „Verlauf schon leer?"-Prüfung der Fehlerbox nie mehr, `letzterFehlerRunId` wurde nie gesetzt, und
+  der Bühnen-Titel blieb dauerhaft auf dem längst erledigten Fehllauf hängen (überschrieb sogar den
+  Titel späterer, erfolgreicher Läufe). Neue `verlaufPufferRunId`-Zuordnung unterscheidet „live
+  mitverfolgt, gilt sofort als gesehen" von „nicht live gesehen, Box mit funktionierendem
+  Schließen-Knopf zeigen" (dabei nebenbei einen zweiten, unabhängigen Altbug behoben: der
+  Schließen-Knopf wurde erzeugt, aber nie ins DOM gehängt).
+- **Lauf-Anzeige war während der eigentlichen Laufzeit unsichtbar**: das genaue Gegenteil der
+  beworbenen Eigenschaft „bleibt sichtbar, solange ein Lauf aktiv ist" — der Server broadcastet
+  `zustand` nur bei `ende`/`tor`/`lauf_ende`/`abgebrochen`, nie beim Start; der Start-POST läuft
+  serverseitig fire-and-forget und löst sich fast sofort auf, wodurch die Anzeige schon vor dem
+  ersten inhaltlichen Fortschritt wieder verschwand. Neuer lokaler `lokalerLauf`-Platzhalter
+  überbrückt die Lücke zwischen erfolgreichem Start-POST und dem nächsten autoritativen Signal.
+- **Sticky-Kopf wurde vom Verbindungsbanner verdeckt**: zwei unabhängige `position: sticky; top: 0`-
+  Geschwister (`.verbindung`, `.kopf`) konkurrierten um dieselbe Viewport-Position, sobald beide
+  sichtbar waren (z. B. WS-Reconnect während eines langen Laufs) — per Playwright-Screenshot
+  reproduziert. Jetzt in einem gemeinsamen `.kopf-bereich`-Container, der als Ganzes sticky ist; die
+  Kinder stapeln sich im normalen Fluss. Mit echtem Playwright-Browser nachgestellt und verifiziert
+  (kein Overlap mehr, `.kopf` beginnt exakt dort, wo `.verbindung` endet).
+- **„Überspringen"-Knopf ignorierte eine bereits freigegebene TOR 1**: die Empfehlungs-Kette prüfte
+  „kein Stilprofil" vor „TOR 1 offen" — war TOR 1 längst freigegeben, aber nie ein Stilprofil erstellt
+  worden, blieb die Karte für immer auf „Stilprofil erstellen" hängen, und der Skip-Knopf öffnete bei
+  Klick erneut das Forschungsfrage-Overlay (ermöglichte einen unnötigen zweiten Forschungsfrage-Lauf
+  trotz bereits genehmigtem TOR 1). Jetzt sind alle Stilprofil-Zweige an `!tore[1]` gebunden.
+- **CSL-Empfehlung-Fehlalarm im Standardzustand**: `findeCslEmpfehlung()` fand in der UNAUSGEFÜLLTEN
+  vorgaben.md-Vorlage bereits die generische Zielpfad-Angabe „→ abzulegen unter `build/stil.csl`" und
+  zeigte sie als „Empfehlung" — sichtbar in JEDEM frisch geklonten Projekt, noch bevor `/vorgaben` je
+  gelaufen ist. Jetzt an `setup.vorgaben` (dieselbe `istAusgefuellt()`-Prüfung wie der Checklistenpunkt)
+  gegated.
+
+7 neue Regressionstests (2 serverseitig für die Upload-Fixes, 1 serverseitig für die CSL-Gating, 4
+clientseitig), Suite jetzt bei **171 GUI-Tests** grün.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)

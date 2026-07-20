@@ -238,6 +238,39 @@ test('Upload namens status.md als leitfaden ueberschreibt die echte status.md NI
   assert.equal(fs.readFileSync(echt, 'utf8'), 'ECHTER STATUS — nicht anfassen')
 })
 
+test('Mehrfach-Leitfaden-Upload mit zwei gleichnamigen Dateien: kein stiller Schreib-Race, sauberer Fehler', async () => {
+  // Vorher: zwei unabhaengige createWriteStream auf denselben Zielpfad liefen um dieselbe Datei
+  // wettlaufen und ueberschrieben sich still (200 ok, verstuemmelter/falscher Inhalt).
+  const fd = new FormData()
+  fd.append('datei', new Blob(['A'.repeat(500)]), 'Leitfaden.pdf')
+  fd.append('datei', new Blob(['B'.repeat(500)]), 'Leitfaden.pdf')
+  const r = await fetch(`${basis}/api/upload?kind=leitfaden`, {
+    method: 'POST',
+    headers: { origin: eigenerOrigin },
+    body: fd,
+  })
+  assert.equal(r.status, 400)
+  const j = await r.json()
+  assert.match(j.fehler, /Leitfaden\.pdf/)
+  // Keine der beiden Versionen darf undokumentiert auf der Platte liegen.
+  assert.equal(fs.existsSync(path.join(repo, 'projekt', 'Leitfaden.pdf')), false)
+})
+
+test('Mehrfach-Upload mit einer ungueltigen Datei im Batch: gueltige Dateien werden NICHT trotzdem behalten', async () => {
+  // Vorher: die gueltige Datei wurde bereits auf die Platte geschrieben, bevor die 400-Antwort mit
+  // "fehlgeschlagen" kam -- der Client meldete einen Totalausfall, obwohl schon etwas gespeichert war.
+  const fd = new FormData()
+  fd.append('datei', new Blob(['# Leitfaden A']), 'hochschule-a.md')
+  fd.append('datei', new Blob(['nicht erlaubt']), 'bild.png')
+  const r = await fetch(`${basis}/api/upload?kind=leitfaden`, {
+    method: 'POST',
+    headers: { origin: eigenerOrigin },
+    body: fd,
+  })
+  assert.equal(r.status, 400)
+  assert.equal(fs.existsSync(path.join(repo, 'projekt', 'hochschule-a.md')), false)
+})
+
 test('WebSocket-Handshake mit fremdem Origin wird abgewiesen', async () => {
   const ws = new WebSocket(`${wsBasis}/ws`, { origin: 'http://evil.example' })
   const ergebnis = await new Promise((res) => {
