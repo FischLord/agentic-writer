@@ -417,17 +417,32 @@ export async function readKapitelAnsicht(nummer) {
   }
 }
 
-/** Kapitelueberschriften aus der freigegebenen Gliederung — die Soll-Struktur. */
+/**
+ * Kapitelueberschriften aus der freigegebenen Gliederung — die Soll-Struktur.
+ *
+ * Liest bewusst die "Argumentationslinie" (ein Satz pro Kapitel, die Funktion im roten Faden) statt
+ * der Kapitelstruktur-Tabelle: das ist als Sidebar-Untertitel informativer als ein blosser Arbeitstitel
+ * ("Wer Post-hoc-Erklaerbarkeit ordnen und bewerten will, muss zuerst die Begriffe klaeren…" statt nur
+ * "Grundlagen"). Auf genau diesen Abschnitt begrenzt (nicht das ganze Dokument durchsucht) — sonst
+ * matcht die Nummerierungs-Regex jede zufaellige nummerierte Zeile anderswo im Dokument mit.
+ */
 export async function readGliederung() {
   const md = await readText(PATHS.gliederung)
   if (md === null) return { vorhanden: false, kapitel: [], raw: null }
+  const block = abschnitt(md, 'Argumentationslinie (roter Faden in einem Satz pro Kapitel)')
   const kapitel = []
-  const re = /^\s*(?:[-*]\s+)?(?:\*\*)?(\d+(?:\.\d+)?)[.)]?\s+([^\n*|]+?)(?:\*\*)?\s*$/gm
-  let m
-  while ((m = re.exec(md))) {
-    const nr = m[1]
-    if (nr.includes('.')) continue // Unterkapitel: fuer den Ueberblick zu fein
-    kapitel.push({ nummer: Number(nr), titel: m[2].trim() })
+  if (block) {
+    const re = /^\s*(?:[-*]\s+)?(?:\*\*)?(\d+(?:\.\d+)?)[.)]?\s+([^\n*|]+?)(?:\*\*)?\s*$/gm
+    let m
+    while ((m = re.exec(block))) {
+      const nr = m[1]
+      if (nr.includes('.')) continue // Unterkapitel: fuer den Ueberblick zu fein
+      const titel = klartext(m[2])
+      // Unausgefuellte Vorlagen-Zeile ("1. `TBD`") -> kein Kapitel, sonst zeigt die Sidebar rohe
+      // Platzhalter an, bevor die Gliederung ueberhaupt geschrieben ist.
+      if (!titel || /^TBD$/i.test(titel)) continue
+      kapitel.push({ nummer: Number(nr), titel })
+    }
   }
   const gesehen = new Set()
   return {

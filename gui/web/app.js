@@ -293,8 +293,8 @@ function renderSetup(setup, status) {
       // Wenn ein Zaehler-Upload (Textproben): zeigen, wie viele schon da sind.
       if (p.upload && p.upload.zaehler) {
         const n = (setup[p.upload.zaehler] || []).length
-        if (n) txt.append(el('span', 'kapitel-meta', `  (${n} abgelegt)`))
-        else if (p.hinweis) txt.append(el('span', 'kapitel-meta', `  ${p.hinweis}`))
+        if (n) txt.append(el('span', 'kapitel-meta', ` · ${n} abgelegt`))
+        else if (p.hinweis) txt.append(el('span', 'kapitel-meta', ` · ${p.hinweis}`))
       }
       // Upload-Knopf (falls vorgesehen)
       if (p.upload) {

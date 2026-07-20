@@ -170,15 +170,18 @@ body {
 /* --- Checkliste --- */
 .checkliste { list-style: none; margin: 0; padding: 0; }
 .checkliste li {
-  display: flex; align-items: center; gap: 0.6rem;
+  display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; row-gap: 0.4rem;
   padding: 0.4rem 0; font-size: 0.9rem;
 }
 .checkliste .haken { flex-shrink: 0; width: 1.2rem; text-align: center; }
 .checkliste li.erledigt { color: var(--text-leise); }
 .checkliste li.erledigt .haken { color: var(--gut); }
 .checkliste li.offen .haken { color: var(--text-leise); }
+/* Label-Text bekommt Vorrang auf eigener Breite; die Aktions-Knoepfe fallen bei Platzmangel als
+   Gruppe in die naechste Zeile statt sich zusammenzuquetschen und intern umzubrechen ("+\nLeitfaden"). */
+.checkliste li > span:not(.haken):not(.kapitel-meta) { flex: 1 1 9rem; min-width: 0; }
 .checkliste .tat {
-  margin-left: auto; font-size: 0.78rem; padding: 0.2rem 0.55rem;
+  margin-left: auto; font-size: 0.78rem; padding: 0.2rem 0.55rem; white-space: nowrap;
   background: var(--akzent); color: var(--akzent-text); border: none;
   border-radius: 6px; cursor: pointer;
 }
@@ -208,7 +211,10 @@ body {
 .kapitel-knopf:hover { background: var(--rand); }
 
 /* --- Bühne (Mitte) --- */
-.buehne-karte { min-height: 60vh; display: flex; flex-direction: column; }
+/* Substanziell genug, um nicht winzig zu wirken, aber im Leerlauf ("Bereit") keine riesige leere
+   Flaeche mehr — 60vh liess bei einem noch nicht gestarteten Lauf ueber die halbe Fensterhoehe leeren
+   weissen/dunklen Raum stehen. Waechst mit echtem Inhalt (Live-Verlauf, Tor-Box) ganz normal weiter. */
+.buehne-karte { min-height: 16rem; display: flex; flex-direction: column; }
 .buehne-kopf { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
 #buehne-titel { margin: 0; font-size: 1.05rem; }
 .buehne-status { font-size: 0.82rem; color: var(--text-leise); display: flex; align-items: center; gap: 0.4rem; }
