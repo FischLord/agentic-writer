@@ -64,7 +64,7 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
         else wer = 'kein Beleg hinterlegt'
         const seite = c?.seite ? `, S. ${c.seite}` : ''
         const titel = c
-          ? `${c.claim || ''}\nBeleg: ${wer}${seite} — Status ${status}`
+          ? `${c.claim || ''}\nBeleg: ${wer}${seite} · Status ${status}`
           : 'Für diese Aussage ist noch kein Beleg zugeordnet.'
         const cls = status === 'BELEGT' ? 'belegt' : status === 'UNCERTAIN' || status === 'OFFEN' ? 'unsicher' : 'ohne'
         return `<span class="beleg beleg-${cls}" title="${escapeHtml(titel)}">◆ ${escapeHtml(wer)}${escapeHtml(seite)}</span>`
@@ -81,7 +81,7 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
     const zusatz = seite ? ', ' + seite[0] : ''
     const status = (q?.status || '').toUpperCase()
     const cls = status === 'CITABLE' ? 'belegt' : 'ohne'
-    const titel = q ? `${q.titel || ''} — Status ${status || 'unbekannt'}` : `Quelle ${key} nicht im Register`
+    const titel = q ? `${q.titel || ''} · Status ${status || 'unbekannt'}` : `Quelle ${key} nicht im Register`
     return platz(`<cite class="zit zit-${cls}" title="${escapeHtml(titel)}">(${escapeHtml(wer + zusatz)})</cite>`)
   })
 

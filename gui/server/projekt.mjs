@@ -766,7 +766,7 @@ export async function readAll() {
   if (quellen.verwaisteDateien.length) {
     abgleich.push({
       art: 'hinweis',
-      text: `${quellen.verwaisteDateien.length} PDF(s) in sources/ stehen in keinem Register — sie wurden noch nicht gesichtet.`,
+      text: `${quellen.verwaisteDateien.length} PDF(s) in sources/ stehen in keinem Register, sie wurden noch nicht gesichtet.`,
       aktion: 'scan-quellen',
     })
   }

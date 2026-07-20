@@ -173,7 +173,7 @@ function renderNaechsterSchritt(p) {
   if (aktiverRun) {
     txt.textContent =
       aktiverRun.zustand === 'WARTET_AUF_TOR'
-        ? `„${aktiverRun.titel}" wartet auf deine Entscheidung — sieh in der Mitte nach.`
+        ? `„${aktiverRun.titel}" wartet auf deine Entscheidung. Sieh in der Mitte nach.`
         : `„${aktiverRun.titel}" läuft gerade. Du kannst live zusehen.`
     return
   }
@@ -182,7 +182,7 @@ function renderNaechsterSchritt(p) {
   const tore = Object.fromEntries(p.status.tore.map((t) => [t.nummer, t.freigegeben]))
   let empf = null
 
-  if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch — dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt' } }
+  if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch, dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt' } }
   else if (!s.stilprofil && !(s.stilreferenzen || []).length) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', upload: { kind: 'stilreferenz', text: 'Eigene Texte hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
   else if (!s.stilprofil) empf = { text: 'Deine Texte liegen bereit. Jetzt kann ich dein Stilprofil erstellen.', was: 'stilprofil', label: 'Stilprofil erstellen' }
   else if (!tore[1]) empf = { text: 'Als Erstes: deine Forschungsfrage. Erst die Frage, dann die Struktur.', was: 'forschungsfrage', label: 'Forschungsfrage beginnen', overlay: 'thema' }
@@ -237,7 +237,7 @@ function renderTore(tore) {
     const wartet = aktiverRun && aktiverRun.tor === n && aktiverRun.zustand === 'WARTET_AUF_TOR'
     const li = el('li', t.freigegeben ? 'frei' : wartet ? 'wartet' : '')
     li.append(el('span', 'marke', t.freigegeben ? '✓' : String(n)))
-    li.append(el('span', 'tor-text', `TOR ${n} — ${namen[n]}`))
+    li.append(el('span', 'tor-text', `TOR ${n}: ${namen[n]}`))
     if (t.datum) li.append(el('span', 'tor-datum', t.datum))
     else if (wartet) li.append(el('span', 'tor-datum', 'wartet auf dich'))
     ol.append(li)
@@ -291,18 +291,23 @@ function renderSetup(setup, status) {
     const erledigt = !!setup[p.key]
     const li = el('li', erledigt ? 'erledigt' : 'offen')
     li.append(el('span', 'haken', erledigt ? '✓' : '○'))
-    const txt = el('span', null, p.text)
-    li.append(txt)
+    // Label und Hinweis/Zaehler stehen als eigene Zeilen in EINER Spalte (.checkliste-info) --
+    // vorher war der Hinweis ein Inline-Kind desselben Textknotens und brach mitten im Fliesstext
+    // um, statt sauber als zweite Zeile darunterzustehen.
+    const info = el('div', 'checkliste-info')
+    info.append(el('div', null, p.text))
+    if (!erledigt && p.upload && p.upload.zaehler) {
+      const n = (setup[p.upload.zaehler] || []).length
+      if (n) info.append(el('div', 'kapitel-meta', `${n} abgelegt`))
+      else if (p.hinweis) info.append(el('div', 'kapitel-meta', p.hinweis))
+    }
+    li.append(info)
     if (!erledigt) {
-      // Wenn ein Zaehler-Upload (Textproben): zeigen, wie viele schon da sind.
-      if (p.upload && p.upload.zaehler) {
-        const n = (setup[p.upload.zaehler] || []).length
-        if (n) txt.append(el('span', 'kapitel-meta', ` · ${n} abgelegt`))
-        else if (p.hinweis) txt.append(el('span', 'kapitel-meta', ` · ${p.hinweis}`))
-      }
-      // Upload-Knopf (falls vorgesehen)
+      // Upload-Feld und Aktions-Knopf stehen in EINER Spalte mit fester Breite (.checkliste-aktionen)
+      // -- vorher waren es lose Geschwister mit je eigener, vom Text abhaengiger Breite.
+      const aktionen = el('div', 'checkliste-aktionen')
       if (p.upload) {
-        li.append(uploadKnopf(p.upload.text, p.upload.kind, p.upload.accept, { multiple: p.upload.multiple }))
+        aktionen.append(uploadKnopf(p.upload.text, p.upload.kind, p.upload.accept, { multiple: p.upload.multiple }))
       }
       // Aktions-Knopf (Einlesen/Erstellen). Bei Abhaengigkeit erst freigeben, wenn Voraussetzung da.
       if (p.was) {
@@ -312,8 +317,9 @@ function renderSetup(setup, status) {
         btn.disabled = !bereit
         if (!bereit) btn.title = 'Zuerst mindestens einen eigenen Text hochladen.'
         btn.onclick = () => aktion({ was: p.was })
-        li.append(btn)
+        aktionen.append(btn)
       }
+      li.append(aktionen)
     }
     ul.append(li)
   }
@@ -371,7 +377,7 @@ function renderKapitel(p) {
     const kapitelReviews = (p.reviews || []).filter((r) => r.kapitel === k.nummer)
     const geprueftBlocked = kapitelReviews.some((r) => r.urteil === 'BLOCKED')
     const geprueftPunkt = el('span', 'punkt' + (geprueftBlocked ? ' blockiert' : kapitelReviews.length ? ' an' : ''))
-    if (geprueftBlocked) geprueftPunkt.title = 'Mindestens ein Prüfbericht meldet BLOCKED — muss überarbeitet werden.'
+    if (geprueftBlocked) geprueftPunkt.title = 'Mindestens ein Prüfbericht meldet BLOCKED, das Kapitel muss überarbeitet werden.'
     punkte.append(geprueftPunkt)
     punkte.append(el('span', 'punkt' + (an(sz.freigegeben) ? ' an' : '')))
     aktionen.append(punkte)
@@ -604,7 +610,7 @@ async function ladeUndZeigePlan(kapitel, box, anfrageToken) {
       f.append(el('span', null, plan.funktion))
       box.append(f)
     }
-    const ueberschrift = el('div', 'plan-ueberschrift', `${plan.schritte.length} geplante Aussage(n) — bitte einzeln prüfen:`)
+    const ueberschrift = el('div', 'plan-ueberschrift', `${plan.schritte.length} geplante Aussage(n), bitte einzeln prüfen:`)
     box.append(ueberschrift)
 
     for (const s of plan.schritte) {
@@ -871,7 +877,7 @@ async function zeigeKapitelLese(nummer, titel) {
   try {
     leseDaten = await api(`/api/kapitel-ansicht?nummer=${encodeURIComponent(nummer)}`)
     leseKapitel = nummer
-    $('lese-titel').textContent = `Kapitel ${nummer}${titel ? ' — ' + titel : ''}`
+    $('lese-titel').textContent = `Kapitel ${nummer}${titel ? ': ' + titel : ''}`
     renderLese()
     $('lese-ueberarbeiten').onclick = () => {
       schliesseOverlay('lese-overlay')
@@ -922,7 +928,7 @@ $('thema-start').onclick = () => {
 let ueberarbeitenKapitel = null
 function oeffneUeberarbeiten(nummer, titel) {
   ueberarbeitenKapitel = nummer
-  $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ' — ' + titel : ''}`
+  $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ': ' + titel : ''}`
   oeffneOverlay('ueberarbeiten-overlay', 'ueberarbeiten-wunsch')
 }
 $('ueberarbeiten-schliessen').onclick = () => schliesseOverlay('ueberarbeiten-overlay')

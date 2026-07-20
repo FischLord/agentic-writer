@@ -167,24 +167,35 @@ body {
 .tore .tor-text { flex: 1; font-size: 0.9rem; }
 .tore .tor-datum { color: var(--text-leise); font-size: 0.78rem; }
 
-/* --- Checkliste --- */
+/* --- Checkliste ---
+   Zwei feste Spalten statt einer Reihe lose nebeneinandergesetzter, individuell breiter Elemente:
+   links Haken + Label/Hinweis (flexibel), rechts eine Aktions-Spalte MIT FESTER BREITE, in der
+   Upload-Feld und Aktions-Knopf gleich breit untereinanderstehen. Ohne die feste Breite war jeder
+   Knopf genau so breit wie sein eigener Text ("+ Leitfaden" vs. "Einlesen" vs. "+ Eigener Text" …)
+   und die Knopf-Spalte wirkte zerklueftet statt wie eine Spalte. */
 .checkliste { list-style: none; margin: 0; padding: 0; }
 .checkliste li {
-  display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; row-gap: 0.4rem;
-  padding: 0.4rem 0; font-size: 0.9rem;
+  display: flex; align-items: flex-start; gap: 0.6rem; flex-wrap: wrap; row-gap: 0.5rem;
+  padding: 0.5rem 0; font-size: 0.9rem;
 }
-.checkliste .haken { flex-shrink: 0; width: 1.2rem; text-align: center; }
+.checkliste .haken { flex-shrink: 0; width: 1.2rem; text-align: center; padding-top: 0.15rem; }
 .checkliste li.erledigt { color: var(--text-leise); }
 .checkliste li.erledigt .haken { color: var(--gut); }
 .checkliste li.offen .haken { color: var(--text-leise); }
-/* Label-Text bekommt Vorrang auf eigener Breite; die Aktions-Knoepfe fallen bei Platzmangel als
-   Gruppe in die naechste Zeile statt sich zusammenzuquetschen und intern umzubrechen ("+\nLeitfaden"). */
-.checkliste li > span:not(.haken):not(.kapitel-meta) { flex: 1 1 9rem; min-width: 0; }
-.checkliste .tat {
-  margin-left: auto; font-size: 0.78rem; padding: 0.2rem 0.55rem; white-space: nowrap;
+.checkliste-info { flex: 1 1 9rem; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; padding-top: 0.1rem; }
+.checkliste-info .kapitel-meta { font-size: 0.78rem; }
+/* Feste Spalte: Upload-Feld und Aktions-Knopf sind IMMER gleich breit, egal wie lang ihr eigener
+   Text ist, und fallen bei Platzmangel als Gruppe in die naechste Zeile (nicht einzeln quetschen). */
+.checkliste-aktionen { display: flex; flex-direction: column; gap: 0.4rem; margin-left: auto; flex-shrink: 0; width: 9rem; }
+/* .tat ist die kleine Aktions-Knopf-Optik (auch ausserhalb der Checkliste genutzt, z.B. im
+   Abgleich-Banner "Jetzt sichten") — bewusst NICHT auf .checkliste beschraenkt, sonst bleibt so ein
+   Knopf ein unformatierter Browser-Standardknopf und ignoriert insbesondere das dunkle Theme. */
+.tat {
+  font-size: 0.78rem; padding: 0.35rem 0.6rem; white-space: nowrap; text-align: center;
   background: var(--akzent); color: var(--akzent-text); border: none;
   border-radius: 6px; cursor: pointer;
 }
+.checkliste .tat { width: 100%; box-sizing: border-box; }
 
 /* --- Kapitel-Liste --- */
 .kapitel-liste { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -211,8 +222,12 @@ body {
 .punkt.an { background: var(--gut); }
 /* Ein BLOCKED-Pruefbericht darf nie wie ein bestandener aussehen (Befund 4, Frontend-Review). */
 .punkt.blockiert { background: var(--fehler); }
+/* Feste Mindestbreite: "Lesen" und "Ueberarbeiten" nebeneinander wirkten zerklueftet, weil jeder
+   Knopf nur so breit wie sein eigener Text war -- jetzt sind alle Kapitel-Knoepfe gleich breit,
+   unabhaengig davon, ob 1 oder 2 in einer Zeile stehen. */
 .kapitel-knopf {
-  font-size: 0.78rem; padding: 0.25rem 0.6rem; border: 1px solid var(--rand);
+  min-width: 6.5rem; box-sizing: border-box; text-align: center;
+  font-size: 0.78rem; padding: 0.3rem 0.6rem; border: 1px solid var(--rand);
   background: var(--flaeche); color: var(--text); border-radius: 6px; cursor: pointer;
 }
 .kapitel-knopf:hover { background: var(--rand); }

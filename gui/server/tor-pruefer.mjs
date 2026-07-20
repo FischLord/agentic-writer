@@ -77,7 +77,7 @@ function kapitelPruefer(run) {
     if (!nurTor4 && !frei(frisch, 3) && (await findePlanDatei(nr))) {
       return {
         tor: 3,
-        frage: `Der Argumentationsplan fuer Kapitel ${nr} liegt vor. Er legt fest, welche Aussage mit welcher Quelle belegt wird — das wichtigste Tor. Bitte pruefe den Plan und gib ihn frei oder fordere Aenderungen an.`,
+        frage: `Der Argumentationsplan fuer Kapitel ${nr} liegt vor. Er legt fest, welche Aussage mit welcher Quelle belegt wird. Das ist das wichtigste Tor. Bitte pruefe den Plan und gib ihn frei oder fordere Aenderungen an.`,
       }
     }
     // TOR 4: Kapiteldatei existiert, Reviews liegen vor, keiner BLOCKED, noch nicht freigegeben.

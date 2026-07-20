@@ -85,6 +85,43 @@ test('leerer Zustand: fuehrt ins Setup, keine JS-Fehler', () => {
   assert.notEqual(dom.getElementById('setup-karte').style.display, 'none')
 })
 
+// Regressionstest (Nutzer-Feedback): die Einrichtung-Zeilen wirkten "unstrukturiert" -- jedes
+// Upload-Feld/jeder Aktions-Knopf war nur so breit wie sein eigener Text, keine gemeinsame Spalte.
+// Label/Hinweis und Aktionen muessen in zwei getrennten, konsistent benannten Bloecken stehen, und
+// jede Zeile mit Aktionen muss dieselbe Aktions-Klasse tragen (Grundlage der festen CSS-Breite).
+test('Einrichtung-Zeilen: Label/Hinweis und Aktionen sind getrennte Bloecke mit konsistenter Struktur', () => {
+  speise({ projekt: leererProjekt(), runs: [] })
+  const zeilen = [...dom.querySelectorAll('#setup li')]
+  assert.ok(zeilen.length >= 4)
+  for (const zeile of zeilen) {
+    const info = zeile.querySelector('.checkliste-info')
+    assert.ok(info, 'jede Zeile braucht einen .checkliste-info-Block fuer Label/Hinweis')
+    if (zeile.classList.contains('offen')) {
+      const aktionen = zeile.querySelector('.checkliste-aktionen')
+      assert.ok(aktionen, 'jede offene Zeile braucht einen .checkliste-aktionen-Block (feste Breite via CSS)')
+      assert.ok(!info.contains(aktionen), 'Aktionen duerfen nicht innerhalb von info liegen')
+    }
+  }
+})
+
+// Regressionstest (Nutzer-Feedback): Gedankenstriche ("—") in der Oberflaeche stoeren extrem und
+// sollen ueberall verschwinden. Stichprobe ueber mehrere Zustaende/Bildschirme hinweg.
+test('Kein Gedankenstrich (—) im sichtbaren Text ueber mehrere Zustaende hinweg', () => {
+  const p = leererProjekt()
+  p.status.tore = [
+    { nummer: 1, freigegeben: true, datum: '2026-07-15' },
+    { nummer: 2, freigegeben: true, datum: '2026-07-16' },
+    { nummer: 3, freigegeben: false, datum: null },
+    { nummer: 4, freigegeben: false, datum: null },
+  ]
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 1, titel: 'Ein langer Roter-Faden-Satz', titelKurz: 'Grundlagen' }], raw: '' }
+  p.kapitelDateien = [{ datei: '01-grundlagen.md', pfad: 'projekt/chapters/01-grundlagen.md', nummer: 1, titel: 'Grundlagen', woerter: 10, anker: [], zitate: [] }]
+  const runs = [{ id: 'run_x', art: 'kapitel', titel: 'Kapitel 3', kapitel: 3, zustand: 'WARTET_AUF_TOR', tor: 3, torFrage: 'Bitte pruefen.' }]
+  p.plaene = [{ datei: 'kapitel-03.md', pfad: 'projekt/planning/argumentation/kapitel-03.md', kapitel: 3 }]
+  speise({ projekt: p, runs })
+  assert.ok(!dom.body.textContent.includes('—'), 'kein Gedankenstrich im sichtbaren Text')
+})
+
 test('reicher Zustand: Kapitel, Quellen, freigegebene Tore', () => {
   const p = leererProjekt()
   p.status.phase = 'KAPITEL'

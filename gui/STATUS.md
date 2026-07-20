@@ -60,6 +60,24 @@ laienverständliche Variante). 151 GUI-Tests + 26 Hook-Tests grün, Testsuite um
 gewachsen. Details/Reihenfolge der Einzelbefunde standen in `gui/PLAN-review-fixes.md` (nach
 Abschluss entfernt, wie dort selbst vorgesehen).
 
+**Update (2026-07-20, Politur-Runde nach Nutzer-Feedback):** Zwei konkrete Beschwerden zum
+Ersteindruck plus eine Durchsicht mit dem `frontend-design`-Skill. (1) Die Einrichtung-Zeilen
+wirkten „unstrukturiert" — jedes Upload-Feld/jeder Knopf war nur so breit wie sein eigener Text
+(„+ Leitfaden" ≠ „Einlesen" ≠ „+ Eigener Text" …), keine gemeinsame Spalte. Jetzt zwei feste
+Blöcke pro Zeile (`.checkliste-info` / `.checkliste-aktionen`), Aktionen immer gleich breit;
+dieselbe feste Mindestbreite jetzt auch für die Kapitel-Knöpfe (`.kapitel-knopf`). (2) Alle
+Gedankenstriche im sichtbaren Text („—") entfernt (13 Stellen in `index.html`, `app.js`,
+`tor-pruefer.mjs`, `render-markdown.mjs`, `projekt.mjs`), je nach Kontext durch Doppelpunkt,
+Komma, Punkt oder das im Design bereits etablierte „·" ersetzt — bewusst NICHT angefasst:
+Code-Kommentare und die Prompt-Texte an den Agenten (nie sichtbar). Nebenbefund dabei: der
+„Jetzt sichten"-Knopf im Diskrepanz-Banner war nie eigenständig gestylt (nur `.checkliste .tat`)
+und erschien im Dunkel-Theme als unformatierter Browser-Standardknopf — mitbehoben (`.tat` jetzt
+eine Basis-Regel, `.checkliste .tat` liefert nur noch die feste Breite obendrauf). 2 neue Tests
+(Struktur-Check der Einrichtung-Zeilen, Gedankenstrich-Sperre über mehrere Zustände), Testsuite
+jetzt bei **153 GUI-Tests** grün. Alles visuell mit echtem Playwright-Chromium verifiziert (Live-
+Server **und** eine Wegwerf-Fixture-Kopie, hell **und** dunkel) — siehe Abschnitt 4, der Punkt
+„Visuelle Prüfung im echten Browser" ist damit nicht mehr offen.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)
@@ -146,11 +164,16 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
   ab (Signatur war nicht inhaltsbewusst). Behoben (`stream.mjs`/`engine.mjs`, content-Hash-Signatur) und
   regressionsgetestet.
 
+**Seither zusätzlich bewiesen (2026-07-20, zwei Politur-Runden):**
+- ✅ **Visuelle Prüfung im echten Browser** — war lange die einzige offene „harte" Lücke (s. u.,
+  historisch), ist es nicht mehr. Nicht über die Claude-Chrome-Erweiterung (weiterhin nicht
+  verbunden), sondern über echtes Playwright-Chromium: Live-Server **und** eine eigens präparierte
+  Wegwerf-Projekt-Kopie (Playwright läuft dagegen, nie gegen echte Nutzerdaten) durchgesehen, hell
+  **und** dunkel, mehrere Bildschirmbreiten, mehrere Zustände (TOR-3-Entscheidung, blockiertes
+  Kapitel, abgebrochener Lauf). So wurden 7 UI-Befunde plus die Einrichtung-Symmetrie/Gedankenstrich-
+  Runde überhaupt erst sichtbar — reine DOM-Render-Tests hätten keinen davon gefunden.
+
 **NICHT getestet (verbleibende Risiken):**
-- ⚠️ **Visuelle Prüfung im echten Browser** — die Claude-Chrome-Erweiterung war nicht verbunden.
-  Ein sichtbarer Bug wurde nur durch den Nutzer gefunden (`.mjs`-MIME, Seite war blank). DOM-Render-
-  Tests decken Struktur ab, nicht das gerenderte Bild. Playwright-gesteuerte Live-Läufe (s. o.) prüfen
-  Funktion, nicht Optik.
 - Abo-Kapazität: reicht das 5-Stunden-Limit für einen vollen Mehrkapitel-Lauf (alle 7 Kapitel am Stück)?
 - Ein zweiter, echter `/kapitel`-Lauf (nicht nur `/ueberarbeiten`) NACH dem B-1-Fix — verifiziert wurde
   bislang nur der `/ueberarbeiten`-Pfad live; `/kapitel` durchläuft dieselbe `_laufeTurn`-Maschine, ist
@@ -176,18 +199,23 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 
 ## 6. Nächste Schritte (priorisiert)
 
-1. **Visuelle Prüfung im echten Browser** (Chrome-Erweiterung verbinden) — einzige noch offene
-   „harte" Lücke aus Abschnitt 4.
-2. **Zweiten Live-Lauf über `/kapitel` (nicht nur `/ueberarbeiten`)** nach dem B-1-Fix fahren, um
-   auch den Erstschreib-Pfad (statt nur die Überarbeitung) end-to-end zu bestätigen — braucht ein
-   neues Kapitel mit freigegebenem TOR 3 und echten/CITABLE-Quellen.
-3. **Register-Korrektur nach dem Kombi-Prinzip des Nutzers**: Gespräch am Tor als Normalweg + eine
+1. **Nutzer-Wunsch für die nächste Sitzung: einen echten Durchlauf anhand eines realen Beispiels
+   durchspielen.** Kompletter Weg durch die GUI mit einem konkreten Thema (Forschungsfrage →
+   Gliederung → Quellen hochladen/sichten/prüfen → mind. ein Kapitel bis TOR 4) — deckt zugleich den
+   noch offenen Punkt „echter `/kapitel`-Lauf (nicht nur `/ueberarbeiten`) nach dem B-1-Fix" ab (s.
+   Abschnitt 4) und zeigt die Politur-Fixes dieser Sitzung im echten Gebrauch statt nur an
+   Kunstzuständen. Das echte Projekt (`projekt/`) steht aktuell auf frischer `SETUP`-Phase, 0 Quellen
+   — entweder darauf aufsetzen oder ein neues Beispielthema wählen, Nutzer entscheidet zu Sitzungsbeginn.
+2. **Register-Korrektur nach dem Kombi-Prinzip des Nutzers**: Gespräch am Tor als Normalweg + eine
    **strukturierte Bedienung als Sicherheitsnetz**, wenn das Gespräch nicht greift (falsch erkannte
    Quelle korrigieren, Claim sichtbar verwalten/streichen).
-4. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
+3. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
    lassen oder in Klartext übersetzen („prüft gerade deine Quellen…").
-5. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
-6. **Visuelle Politur** nach dem echten Browser-Durchgang des Nutzers.
+4. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
+5. **Optional, noch nicht angefasst:** Schriftgrößen-Skala vereinheitlichen — die App nutzt aktuell
+   ~10 knapp benachbarte Größen (0.72rem–0.95rem) ohne klare Stufen; im Design-Review aufgefallen,
+   aber bewusst nicht selbst entschieden (kein konkretes Nutzer-Feedback dazu, anders als bei der
+   Einrichtung-Symmetrie).
 
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT
@@ -209,6 +237,11 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 - **Arbeit ist reiner Fließtext** — Abbildungen/Anhang unkritisch.
 - **Echten `/kapitel`-Lauf verifizieren: ja** — offen.
 - Live-Ansicht-Ebene: **nach eigenem Ansehen entscheiden** — offen.
+- **Keine Gedankenstriche („—") im sichtbaren UI-Text** — Nutzer-Vorgabe, umgesetzt.
+- **Listen-/Widget-Zeilen (Einrichtung, Kapitel) brauchen konsistente Breite/Symmetrie** —
+  Nutzer-Feedback, für Einrichtung + Kapitel-Knöpfe umgesetzt; gilt als Leitlinie für künftige
+  ähnliche Widgets.
+- **Nächste Sitzung: echten Durchlauf anhand eines realen Beispiels durchspielen** — offen.
 
 ---
 
