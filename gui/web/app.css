@@ -188,8 +188,11 @@ body {
 
 /* --- Kapitel-Liste --- */
 .kapitel-liste { display: flex; flex-direction: column; gap: 0.5rem; }
+/* flex-wrap + eine eigene .kapitel-aktionen-Gruppe: Titel/Meta bekommen Vorrang auf eigener
+   Breite, Punkte+Knoepfe fallen bei Platzmangel gemeinsam in die naechste Zeile statt sich
+   gegenseitig auf 1-2 Zeichen zusammenzuquetschen (identisches Muster zu .checkliste oben). */
 .kapitel-zeile {
-  display: flex; align-items: center; gap: 0.6rem;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.6rem;
   padding: 0.55rem 0.65rem; background: var(--flaeche-2);
   border-radius: 8px; font-size: 0.88rem;
 }
@@ -198,12 +201,16 @@ body {
   display: grid; place-items: center; font-weight: 700;
   background: var(--flaeche); border: 1px solid var(--rand);
 }
-.kapitel-info { flex: 1; min-width: 0; }
+.kapitel-info { flex: 1 1 9rem; min-width: 0; }
 .kapitel-titel { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kapitel-meta { color: var(--text-leise); font-size: 0.75rem; }
+/* Punkte + Aktions-Knoepfe als EINE Gruppe, die gemeinsam umbricht statt einzeln zu quetschen. */
+.kapitel-aktionen { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; flex-shrink: 0; }
 .kapitel-punkte { display: flex; gap: 0.2rem; }
 .punkt { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--rand); }
 .punkt.an { background: var(--gut); }
+/* Ein BLOCKED-Pruefbericht darf nie wie ein bestandener aussehen (Befund 4, Frontend-Review). */
+.punkt.blockiert { background: var(--fehler); }
 .kapitel-knopf {
   font-size: 0.78rem; padding: 0.25rem 0.6rem; border: 1px solid var(--rand);
   background: var(--flaeche); color: var(--text); border-radius: 6px; cursor: pointer;

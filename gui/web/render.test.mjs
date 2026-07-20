@@ -112,6 +112,98 @@ test('reicher Zustand: Kapitel, Quellen, freigegebene Tore', () => {
   assert.match(dom.getElementById('quellen-liste').textContent, /b\.pdf/)
 })
 
+// Regressionstest zu Befund 2 (Frontend-Review): Text und Knopf der "Naechster Schritt"-Karte
+// kamen frueher aus zwei unabhaengigen Quellen (status.md-Freitext bevorzugt fuer den Text, immer
+// die berechnete Empfehlung fuer den Knopf) -- sie konnten auseinanderlaufen, ohne dass irgendwas
+// das prueft. Jetzt kommen beide IMMER aus derselben berechneten Empfehlung.
+test('Naechster-Schritt-Karte: Text und Knopf stammen aus derselben Empfehlung, nicht aus widersprechendem status.md-Text', () => {
+  const p = leererProjekt()
+  p.status.naechsterSchritt = 'Kapitel 3: Argumentationsplan liegt vor und wartet auf TOR 3.' // widerspricht der berechneten Empfehlung unten
+  p.status.tore = [
+    { nummer: 1, freigegeben: true, datum: '2026-07-15' },
+    { nummer: 2, freigegeben: true, datum: '2026-07-16' },
+    { nummer: 3, freigegeben: false, datum: null },
+    { nummer: 4, freigegeben: false, datum: null },
+  ]
+  p.setup = { vorgaben: true, stilprofil: true, csl: false, referenceDocx: false, stilreferenzen: ['a.md'], forschungsfrage: true, gliederung: true }
+  p.quellen = { dateien: ['a.pdf'], anzahlDateien: 1, register: [], anzahlRegister: 0, citable: 0, nachStatus: {}, verwaisteDateien: ['a.pdf'], fehlendeDateien: [], citableOhneDatei: [] }
+  speise({ projekt: p, runs: [] })
+
+  const text = dom.getElementById('naechster-schritt-text').textContent
+  assert.ok(!text.includes('TOR 3'), 'darf nicht den widersprechenden status.md-Text zeigen')
+  assert.match(text, /Sichtung/i, 'muss die tatsaechlich berechnete Empfehlung zeigen (verwaiste PDF wartet auf Sichtung)')
+  assert.match(dom.getElementById('naechster-schritt-knopf').textContent, /Quellen sichten/, 'der Knopf muss zur angezeigten Empfehlung passen')
+})
+
+// Regressionstest zu Befund 1 (Frontend-Review): eine Kapitelzeile mit BEIDEN Knoepfen
+// ("Lesen" und "Ueberarbeiten", nur sichtbar wenn kein Lauf aktiv ist) quetschte Titel und
+// Wortzahl auf 1-2 Zeichen zusammen, weil Punkte und Knoepfe als lose Geschwister direkt in
+// .kapitel-zeile standen. Titel/Meta und die Aktions-Gruppe muessen getrennte Layout-Bloecke
+// sein (.kapitel-info vs. .kapitel-aktionen), damit die Aktionen bei Platzmangel gemeinsam
+// umbrechen koennen, statt den Titel zu verdraengen.
+// Regressionstest zu Befund 5 (Frontend-Review): die Sidebar zeigte ueberall den vollen
+// Roter-Faden-Satz statt eines kurzen Titels. Ist ein titelKurz vorhanden, muss er die primaere
+// Bezeichnung sein (der volle Satz bleibt nur noch als Tooltip erreichbar).
+test('Kapitel-Zeile zeigt titelKurz als primaere Bezeichnung, vollen Satz nur als Tooltip', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 1, titel: 'Ein sehr langer Roter-Faden-Satz als Kapitelname', titelKurz: 'Grundlagen' }], raw: '' }
+  speise({ projekt: p, runs: [] })
+
+  const titelEl = dom.querySelector('.kapitel-titel')
+  assert.equal(titelEl.textContent, 'Grundlagen', 'der kurze Arbeitstitel muss angezeigt werden, nicht der volle Satz')
+  assert.equal(titelEl.title, 'Ein sehr langer Roter-Faden-Satz als Kapitelname', 'der volle Satz bleibt als Tooltip abrufbar')
+})
+
+test('Kapitel-Zeile mit Lesen+Ueberarbeiten: Titel/Meta und Aktions-Gruppe sind getrennte Bloecke', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 1, titel: 'Ein sehr langer Roter-Faden-Satz als Kapitelname' }], raw: '' }
+  p.kapitelDateien = [{ datei: '01-kap.md', pfad: 'projekt/chapters/01-kap.md', nummer: 1, titel: 'Kap', woerter: 83, anker: ['K01-C01'], zitate: [] }]
+  p.status.kapitel = [{ kapitel: '1', claimPlan: 'ok', geschrieben: 'ok', geprueft: 'ok', freigegeben: '—' }]
+  speise({ projekt: p, runs: [] }) // kein aktiver Lauf -> "Ueberarbeiten" ist sichtbar
+
+  const zeile = dom.querySelector('.kapitel-zeile')
+  const info = zeile.querySelector('.kapitel-info')
+  const aktionen = zeile.querySelector('.kapitel-aktionen')
+  assert.ok(info, '.kapitel-info muss existieren')
+  assert.ok(aktionen, '.kapitel-aktionen muss existieren')
+  // Titel/Wortzahl duerfen NICHT in derselben Gruppe wie die Knoepfe liegen.
+  assert.notEqual(info, aktionen, 'info und aktionen sind unterschiedliche Elemente')
+  assert.ok(!info.contains(aktionen), 'aktionen liegt nicht innerhalb von info')
+  assert.equal(aktionen.querySelectorAll('.kapitel-knopf').length, 2, 'beide Knoepfe (Lesen, Ueberarbeiten) stecken in der Aktions-Gruppe, nicht lose in der Zeile')
+  assert.ok(aktionen.querySelector('.kapitel-punkte'), 'die Fortschrittspunkte stecken in derselben Aktions-Gruppe wie die Knoepfe')
+  assert.ok(!aktionen.contains(info), 'Titel/Meta duerfen nicht innerhalb der Aktions-Gruppe liegen')
+})
+
+// Regressionstest zu Befund 4 (Frontend-Review): der "geprueft"-Punkt zeigte frueher fuer JEDEN
+// nicht-leeren status.md-Text denselben gruenen Punkt -- ein BLOCKED-Pruefbericht sah optisch
+// identisch aus wie ein bestandener. Jetzt wird er aus den echten Pruefberichten (p.reviews)
+// berechnet, derselben Datenquelle, die der Server fuer die TOR-4-Entscheidung nutzt.
+test('Kapitel-Punkte: BLOCKED-Pruefbericht zeigt Warnfarbe, nicht denselben gruenen Punkt wie ein bestandener', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 1, titel: 'Eins' }, { nummer: 2, titel: 'Zwei' }], raw: '' }
+  p.kapitelDateien = [
+    { datei: '01-eins.md', pfad: 'projekt/chapters/01-eins.md', nummer: 1, titel: 'Eins', woerter: 10, anker: [], zitate: [] },
+    { datei: '02-zwei.md', pfad: 'projekt/chapters/02-zwei.md', nummer: 2, titel: 'Zwei', woerter: 10, anker: [], zitate: [] },
+  ]
+  p.status.kapitel = [
+    { kapitel: '1', claimPlan: 'ok', geschrieben: 'ok', geprueft: 'BLOCKED (kritischer-gutachter)', freigegeben: '—' },
+    { kapitel: '2', claimPlan: 'ok', geschrieben: 'ok', geprueft: 'ok', freigegeben: '—' },
+  ]
+  p.reviews = [
+    { kapitel: 1, urteil: 'BLOCKED', rolle: 'kritischer-gutachter' },
+    { kapitel: 2, urteil: 'OK', rolle: 'zitations-pruefer' },
+  ]
+  speise({ projekt: p, runs: [] })
+
+  const zeilen = [...dom.querySelectorAll('.kapitel-zeile')]
+  const punkteEins = zeilen[0].querySelectorAll('.kapitel-punkte .punkt')
+  const punkteZwei = zeilen[1].querySelectorAll('.kapitel-punkte .punkt')
+  assert.ok(punkteEins[2].classList.contains('blockiert'), 'Kapitel 1 (BLOCKED) muss den Warn-Punkt zeigen')
+  assert.ok(!punkteEins[2].classList.contains('an'), 'der Warn-Punkt darf nicht zusaetzlich als "an" (bestanden) gelten')
+  assert.ok(punkteZwei[2].classList.contains('an'), 'Kapitel 2 (OK) zeigt weiterhin den bestandenen gruenen Punkt')
+  assert.ok(!punkteZwei[2].classList.contains('blockiert'))
+})
+
 test('Diskrepanz-Banner erscheint bei Abgleich-Befunden', () => {
   const p = leererProjekt()
   p.abgleich = [
@@ -157,6 +249,41 @@ test('gescheiterter Lauf wird sichtbar (nicht spurlos verschwunden)', () => {
   // Kein aktiver Lauf, aber der Fehler muss in der Buehne erscheinen
   assert.match(dom.getElementById('buehne-titel').textContent, /Kapitel 3/)
   assert.match(dom.getElementById('verlauf').textContent, /nicht abgeschlossen|beendet/)
+})
+
+// Regressionstest zu Befund 3 (Frontend-Review): die Fehlerkarte darf nur noch die
+// Klartext-Anzeige (fehlerAnzeige) zeigen, nie das rohe fehler-Feld (kann interne Bug-IDs wie
+// "siehe B-1" oder Systembegriffe wie "Token-Budget" tragen).
+test('gescheiterter Lauf zeigt fehlerAnzeige, nie das rohe fehler-Feld', () => {
+  const p = leererProjekt()
+  const runs = [{
+    id: 'run_jargon', art: 'kapitel', titel: 'Kapitel 5', kapitel: 5, zustand: 'FEHLER',
+    fehler: 'Abgebrochen: Token-Budget fuer einen einzelnen Zug ueberschritten (5.2 Mio.). Vermutlich eine Oszillationsschleife (siehe B-1).',
+    fehlerAnzeige: 'Der Schritt lief ungewöhnlich lange und wurde vorsorglich abgebrochen (vermutlich eine Endlosschleife, kein inhaltlicher Fehler). Du kannst es erneut versuchen.',
+    tor: null,
+  }]
+  speise({ projekt: p, runs })
+  const text = dom.getElementById('verlauf').textContent
+  assert.match(text, /ungewöhnlich lange/)
+  assert.ok(!text.includes('B-1'), 'die interne Bug-ID darf nicht in der Oberflaeche erscheinen')
+  assert.ok(!text.includes('Token-Budget'), 'der Systembegriff darf nicht in der Oberflaeche erscheinen')
+})
+
+// Regressionstest zu Befund 3: dieselbe Klartext-Pflicht gilt schon, waehrend der Lauf noch aktiv
+// ist -- die "v-verstoss"-Live-Zeile zeigte zuvor m.text (roh) statt einer Klartext-Variante.
+test('Live-Fehlerereignis waehrend des Laufs zeigt anzeige, nie m.text', () => {
+  const p = leererProjekt()
+  const runsAktiv = [{ id: 'run_live', art: 'kapitel', titel: 'Kapitel 6', kapitel: 6, zustand: 'LAEUFT', tor: null }]
+  speise({ projekt: p, runs: runsAktiv })
+  laufEreignis({
+    seq: 1, art: 'fehler', runId: 'run_live',
+    text: 'dieselbe Aktion (Edit:projekt/research/claim-register.csv) wiederholte sich 6x in den letzten 24 Werkzeugaufrufen',
+    anzeige: 'Der Schritt lief ungewöhnlich lange und wurde vorsorglich abgebrochen (vermutlich eine Endlosschleife, kein inhaltlicher Fehler). Du kannst es erneut versuchen.',
+  })
+  const text = dom.getElementById('verlauf').textContent
+  assert.match(text, /ungewöhnlich lange/)
+  assert.ok(!text.includes('Werkzeugaufrufen'), 'der Systembegriff darf nicht in der Oberflaeche erscheinen')
+  assert.ok(!text.includes('claim-register.csv'), 'der rohe Dateipfad darf nicht in der Oberflaeche erscheinen')
 })
 
 test('unlesbares status.md: Phase "unklar" statt geraten', () => {

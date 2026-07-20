@@ -196,7 +196,11 @@ function renderNaechsterSchritt(p) {
     else empf = { text: 'Alle Kapitel freigegeben. Einleitung und Fazit zuletzt, dann die Endfassung bauen.', was: 'build-final', label: 'Endfassung bauen' }
   }
 
-  txt.textContent = p.status.naechsterSchritt || empf.text
+  // Text und Knopf kommen bewusst BEIDE aus derselben berechneten Empfehlung (empf), nie aus dem
+  // freien status.md-Text: der wird von einem Agenten geschrieben und kann eine ganz andere
+  // Handlung beschreiben als der Knopf darunter tatsaechlich ausloest (Befund 2, Frontend-Review) —
+  // status.md kann hier "luegen" (siehe CLAUDE.md), ohne dass ein Abgleich-Banner das faengt.
+  txt.textContent = empf.text
   if (empf.upload) {
     // Der naechste Schritt ist ein Datei-Upload -> echter Hochlade-Knopf, kein Schein-Klick.
     const lbl = uploadKnopf(empf.upload.text, empf.upload.kind, empf.upload.accept, { multiple: empf.upload.multiple })
@@ -333,7 +337,13 @@ function renderKapitel(p) {
     const zeile = el('div', 'kapitel-zeile')
     zeile.append(el('span', 'kapitel-nr', String(k.nummer)))
     const info = el('div', 'kapitel-info')
-    info.append(el('div', 'kapitel-titel', k.titel))
+    // Primaere Bezeichnung ist der kurze Arbeitstitel aus der Kapitelstruktur-Tabelle, wenn
+    // vorhanden -- der volle Roter-Faden-Satz brach in Sidebar, TOR-Liste und Dialogtiteln auf
+    // 1-2 Zeichen ab (Befund 5, Frontend-Review). Der Satz bleibt als Tooltip abrufbar.
+    const titelAnzeige = k.titelKurz || k.titel
+    const titelEl = el('div', 'kapitel-titel', titelAnzeige)
+    if (k.titelKurz) titelEl.title = k.titel
+    info.append(titelEl)
     const meta = datei
       ? `${datei.woerter} Wörter · ${datei.anker.length} Belege`
       : sz.claimPlan && !['—', '-', ''].includes(sz.claimPlan)
@@ -341,27 +351,45 @@ function renderKapitel(p) {
         : 'noch nicht begonnen'
     info.append(el('div', 'kapitel-meta', meta))
     zeile.append(info)
+    // Punkte + Aktions-Knoepfe als EINE Gruppe (.kapitel-aktionen): so wandert bei Platzmangel
+    // die ganze Gruppe gemeinsam in die naechste Zeile statt Titel/Wortzahl zu zerquetschen
+    // (vorher standen Punkte und Knoepfe als lose Geschwister direkt in .kapitel-zeile).
+    const aktionen = el('div', 'kapitel-aktionen')
     // Vier Punkte = Plan / geschrieben / geprüft / freigegeben
     const punkte = el('div', 'kapitel-punkte')
     const an = (v) => v && !['—', '-', ''].includes(v)
-    ;[an(sz.claimPlan), !!datei, an(sz.geprueft), an(sz.freigegeben)].forEach((on) =>
-      punkte.append(el('span', 'punkt' + (on ? ' an' : ''))),
-    )
-    zeile.append(punkte)
+    // Plan-Punkt zeigt nur, dass status.md ein Plan-Dokument nennt -- NICHT, ob TOR 3 dafür
+    // bereits freigegeben wurde (dafür fehlt serverseitig ein sauberes Pro-Kapitel-Signal ohne
+    // Lauf-Historien-Scan; bekannte Grenze, siehe PLAN-review-fixes.md Befund 4).
+    punkte.append(el('span', 'punkt' + (an(sz.claimPlan) ? ' an' : '')))
+    punkte.append(el('span', 'punkt' + (datei ? ' an' : '')))
+    // Geprüft-Punkt aus den tatsächlichen Prüfberichten (p.reviews) berechnet statt aus dem
+    // status.md-Freitext: ein BLOCKED-Bericht sah zuvor optisch identisch aus wie ein bestandener
+    // (Befund 4, Frontend-Review). Dieselbe Datenquelle, die der Server (tor-pruefer.mjs,
+    // kapitelPruefer) für TOR 4 bereits nutzt -- p.reviews kommt über denselben readAll()/
+    // zustandKompakt()-Zustand, den auch der Server für die Tor-Entscheidung liest.
+    const kapitelReviews = (p.reviews || []).filter((r) => r.kapitel === k.nummer)
+    const geprueftBlocked = kapitelReviews.some((r) => r.urteil === 'BLOCKED')
+    const geprueftPunkt = el('span', 'punkt' + (geprueftBlocked ? ' blockiert' : kapitelReviews.length ? ' an' : ''))
+    if (geprueftBlocked) geprueftPunkt.title = 'Mindestens ein Prüfbericht meldet BLOCKED — muss überarbeitet werden.'
+    punkte.append(geprueftPunkt)
+    punkte.append(el('span', 'punkt' + (an(sz.freigegeben) ? ' an' : '')))
+    aktionen.append(punkte)
     if (datei) {
       const btn = el('button', 'kapitel-knopf', 'Lesen')
-      btn.onclick = () => zeigeKapitelLese(k.nummer, k.titel)
-      zeile.append(btn)
+      btn.onclick = () => zeigeKapitelLese(k.nummer, titelAnzeige)
+      aktionen.append(btn)
       if (!aktiverRun) {
         const ueb = el('button', 'kapitel-knopf', 'Überarbeiten')
-        ueb.onclick = () => oeffneUeberarbeiten(k.nummer, k.titel)
-        zeile.append(ueb)
+        ueb.onclick = () => oeffneUeberarbeiten(k.nummer, titelAnzeige)
+        aktionen.append(ueb)
       }
     } else if (!aktiverRun) {
       const btn = el('button', 'kapitel-knopf', 'Beginnen')
       btn.onclick = () => aktion({ was: 'kapitel', nummer: k.nummer })
-      zeile.append(btn)
+      aktionen.append(btn)
     }
+    zeile.append(aktionen)
     box.append(zeile)
   }
 }
@@ -457,7 +485,10 @@ function renderBuehne() {
       box.style.flexDirection = 'column'
       box.style.alignItems = 'flex-start'
       box.append(el('div', null, `✕ „${gescheitert.titel}" wurde nicht abgeschlossen.`))
-      if (gescheitert.fehler) box.append(el('div', 'kapitel-meta', gescheitert.fehler))
+      // Nur die laienverstaendliche Klartext-Variante zeigen, nie das rohe fehler-Feld (kann
+      // interne Bug-IDs/Systembegriffe oder eine rohe Exception-Message enthalten, Befund 3).
+      // Fallback fuer Laeufe aus einer Zeit vor diesem Feld (persistiert in runs.json).
+      box.append(el('div', 'kapitel-meta', gescheitert.fehlerAnzeige || 'Es ist ein technischer Fehler aufgetreten.'))
       const btn = el('button', 'knopf knopf-sekundaer', 'Schließen')
       btn.style.marginTop = '0.5rem'
       btn.onclick = () => {
@@ -687,7 +718,10 @@ function verarbeiteLaufEreignis(m) {
     zeile.append(el('span', null, m.fehler ? '✕ Mit Fehler beendet' : '✓ Schritt fertig'))
     if (teile.length) zeile.append(el('span', null, teile.join(' · ')))
   } else if (m.art === 'fehler') {
-    zeile = el('div', 'v-zeile v-verstoss', `Fehler: ${m.text}`)
+    // Nur die Klartext-Variante zeigen, nie m.text (kann interne Bug-IDs/Systembegriffe oder eine
+    // rohe Exception-Message enthalten, Befund 3, Frontend-Review) -- auch waehrend der Lauf noch
+    // aktiv ist geht dieselbe rohe Meldung sonst schon live raus, bevor der Lauf terminal wird.
+    zeile = el('div', 'v-zeile v-verstoss', `Fehler: ${m.anzeige || 'Es ist ein technischer Fehler aufgetreten.'}`)
   }
   if (zeile) {
     verlaufPuffer.push(m)

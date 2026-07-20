@@ -47,6 +47,19 @@ Fixes fand und behob zusätzlich mehrere reale Nebenläufigkeits-/Robustheitsfun
 Wächter-Entwurf legitime parallele Subagent-Fanouts und sequentielle Claim-Register-Edits fälschlich
 ab — siehe Abschnitt 4).
 
+**Update (2026-07-20, Frontend-Review-Runde):** Ein visuelles Review (Recherche-Subagenten + echter
+Playwright-Browser gegen eine präparierte Projekt-Kopie) fand 7 weitere, im Code verifizierte
+UI-Befunde — von einem Layout, das bei normalem Zustand kollabiert (Kapitel-Zeile mit zwei
+Aktions-Knöpfen quetschte sich), über eine Karte, deren Text und Knopf auseinanderlaufen konnten
+(„Nächster Schritt"), bis zu internen Bug-IDs/rohen Fehlermeldungen, die ungefiltert in der
+Fehleranzeige einer Laiin landeten. Alle 7 behoben, inkl. eines neuen `titelKurz`-Felds (kurzer
+Arbeitstitel aus der Kapitelstruktur-Tabelle statt des vollen Roter-Faden-Satzes als Sidebar-Titel)
+und eines durchgängigen Klartext/`anzeige`-Feldes für alle vier Fehlerpfade in `engine.mjs`
+(technische Diagnose bleibt in `run.fehler`/Server-Logs, die Oberfläche zeigt nur noch die
+laienverständliche Variante). 151 GUI-Tests + 26 Hook-Tests grün, Testsuite um 11 neue Fälle
+gewachsen. Details/Reihenfolge der Einzelbefunde standen in `gui/PLAN-review-fixes.md` (nach
+Abschluss entfernt, wie dort selbst vorgesehen).
+
 ---
 
 ## 3. Architektur (wie es funktioniert)

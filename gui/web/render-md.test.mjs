@@ -68,6 +68,19 @@ test('Fett und kursiv', () => {
   assert.match(html, /<em>kursiv<\/em>/)
 })
 
+// Regressionstest zu Befund 6 (Frontend-Review): ein Claim-Anker, dessen ID gar nicht im
+// Register steht, rendere frueher als bedeutungsloses "◆ ?" mit einem Tooltip, der die interne
+// Claim-ID und das Wort "Register" zeigte — fuer eine Nutzerin ohne Systemkenntnis nicht
+// selbsterklaerend. Jetzt: sichtbarer Klartext, Tooltip ohne interne Kennung/Jargon.
+test('Unregistrierter Claim zeigt Klartext statt bedeutungslosem "?", Tooltip ohne interne Kennung', () => {
+  const html = rendereKapitel('X. <!-- claim: K99-NICHT-IM-REGISTER -->', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /beleg beleg-ohne/)
+  assert.ok(!html.includes('◆ ?'), 'keine bedeutungslose Marke mit bloßem Fragezeichen mehr')
+  assert.match(html, /kein Beleg hinterlegt/)
+  assert.ok(!html.includes('K99-NICHT-IM-REGISTER'), 'die interne Claim-ID darf nicht im Tooltip auftauchen')
+  assert.ok(!html.includes('Register'), 'der Systembegriff "Register" darf nicht im Tooltip auftauchen')
+})
+
 test('Anker mit mehreren Claims', () => {
   const html = rendereKapitel('X. <!-- claim: K03-C01, K03-C09 -->', { claims, quellen, zeigeBelege: true })
   assert.match(html, /Dweck 2017/)

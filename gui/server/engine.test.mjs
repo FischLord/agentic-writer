@@ -378,6 +378,14 @@ test('Waechter: Token-Deckel bricht eine Schleife INNERHALB eines Turns ab (FEHL
   assert.equal(ev.some((e) => e.art === 'ende'), false) // result-Message wurde nie erreicht
   assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
   assert.equal(engine.istBeschaeftigt(), false)
+  // Regressionstest zu Befund 3 (Frontend-Review): die Oberflaeche zeigt "anzeige"/"fehlerAnzeige",
+  // niemals das technische "text"/"fehler"-Feld, das die interne Bug-ID "siehe B-1" traegt.
+  const fehlerEv = ev.find((e) => e.art === 'fehler')
+  assert.ok(fehlerEv.anzeige, 'jedes fehler-Ereignis muss eine Klartext-Anzeige mitliefern')
+  assert.ok(!/B-1|Token-Budget|Oszillationsschleife/.test(fehlerEv.anzeige), 'anzeige darf keinen internen Jargon/keine Bug-ID enthalten')
+  const persistiert = await runs.findRun(run.id)
+  assert.ok(persistiert.fehlerAnzeige, 'der persistierte Lauf muss fehlerAnzeige tragen')
+  assert.ok(!/B-1|Token-Budget|Oszillationsschleife/.test(persistiert.fehlerAnzeige))
 })
 
 test('Waechter: Wiederholungs-Erkennung bricht eine Oszillationsschleife ab (FEHLER, nicht FERTIG)', async () => {
@@ -396,6 +404,36 @@ test('Waechter: Wiederholungs-Erkennung bricht eine Oszillationsschleife ab (FEH
   assert.equal(ev.some((e) => e.art === 'ende'), false) // result-Message wurde nie erreicht
   assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
   assert.equal(engine.istBeschaeftigt(), false)
+  // Regressionstest zu Befund 3: dieselbe Klartext-Pflicht wie beim Token-Deckel-Waechter.
+  const fehlerEv = ev.find((e) => e.art === 'fehler')
+  assert.ok(fehlerEv.anzeige)
+  assert.ok(!/Werkzeugaufrufen|claim-register/.test(fehlerEv.anzeige), 'anzeige darf keinen internen Jargon oder Dateipfad enthalten')
+})
+
+// Regressionstest zu Befund 3 (Frontend-Review): eine unerwartete Exception (z.B. ein Netzwerk-
+// fehler des SDK) landete zuvor unuebersetzt ("String(e?.message || e)") in der Oberflaeche. Die
+// rohe Meldung darf weiterhin im technischen "text"/"fehler"-Feld stehen (Server-Logs/Debugging),
+// aber niemals in "anzeige"/"fehlerAnzeige".
+test('Katch-all-Fehler (unerwartete Exception): anzeige zeigt Klartext, nie die rohe Exception-Message', async () => {
+  const technischeMeldung = 'ECONNRESET: socket hang up at TLSSocket.onerror (node:internal/tls)'
+  const engine = new Engine(() => {
+    return (async function* () {
+      yield initMsg('sess-exception')
+      throw new Error(technischeMeldung)
+    })()
+  })
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const fehlerEv = ev.find((e) => e.art === 'fehler')
+  assert.ok(fehlerEv)
+  assert.match(fehlerEv.text, /ECONNRESET/, 'die rohe Diagnose bleibt im technischen Feld erhalten')
+  assert.ok(!fehlerEv.anzeige.includes('ECONNRESET'), 'die Klartext-Anzeige darf die rohe Exception-Message nicht enthalten')
+  const persistiert = await runs.findRun(run.id)
+  assert.equal(persistiert.zustand, 'FEHLER')
+  assert.match(persistiert.fehler, /ECONNRESET/)
+  assert.ok(!persistiert.fehlerAnzeige.includes('ECONNRESET'))
 })
 
 test('Waechter: normale Arbeit (verschiedene Dateien, moderater Verbrauch) loest NICHTS aus', async () => {

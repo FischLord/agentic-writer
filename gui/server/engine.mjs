@@ -43,6 +43,18 @@ const MAX_TOKENS_PRO_TURN = 4_000_000
 const WIEDERHOLUNGS_FENSTER = 24
 const WIEDERHOLUNGS_SCHWELLE = 6
 
+// Klartext-Meldungen fuer die Oberflaeche einer Nutzerin ohne Systemkenntnis (Befund 3,
+// Frontend-Review): die Diagnose-Strings oben (Token-Budget, Werkzeugaufrufe, interne Bug-ID
+// "B-1") und jede rohe Node-/SDK-Fehlermeldung (String(e?.message || e)) sind fuer Entwickler
+// gedacht und bleiben in run.fehler/den Server-Logs erhalten -- aber niemals in der UI. Jeder
+// Fehlerpfad liefert zusaetzlich diese feste, laienverstaendliche Variante als `anzeige`
+// (Ereignis) bzw. `fehlerAnzeige` (persistierter Lauf).
+const WAECHTER_ANZEIGE =
+  'Der Schritt lief ungewöhnlich lange und wurde vorsorglich abgebrochen (vermutlich eine ' +
+  'Endlosschleife, kein inhaltlicher Fehler). Du kannst es erneut versuchen.'
+const TECHNISCHER_FEHLER_ANZEIGE =
+  'Der Schritt konnte nicht sauber beendet werden. Technische Details stehen im Server-Protokoll.'
+
 /** Beobachtet einen laufenden Turn und liefert einen Abbruchgrund, sobald Token- oder
  * Wiederholungs-Deckel ueberschritten sind — sonst null. Reiner, isoliert testbarer Zustand pro Turn. */
 function neuerLoopWaechter() {
@@ -315,8 +327,9 @@ export class Engine extends EventEmitter {
         this.aktiv = null
         this.torPruefer.delete(run.id)
         this.fortsetzungen.delete(run.id)
-        await runs.beenden(run.id, runs.ZUSTAND.FEHLER, String(e?.message || e))
-        this.emit('ereignis', run.id, { art: 'fehler', text: String(e?.message || e) })
+        const roh = String(e?.message || e)
+        await runs.beenden(run.id, runs.ZUSTAND.FEHLER, roh, TECHNISCHER_FEHLER_ANZEIGE)
+        this.emit('ereignis', run.id, { art: 'fehler', text: roh, anzeige: TECHNISCHER_FEHLER_ANZEIGE })
         this.emit('ereignis', run.id, { art: 'lauf_ende', zustand: runs.ZUSTAND.FEHLER })
         return
       }
@@ -332,8 +345,8 @@ export class Engine extends EventEmitter {
       this.aktiv = null
       this.torPruefer.delete(run.id)
       this.fortsetzungen.delete(run.id)
-      await runs.beenden(run.id, runs.ZUSTAND.FEHLER, waechterGrund)
-      this.emit('ereignis', run.id, { art: 'fehler', text: waechterGrund })
+      await runs.beenden(run.id, runs.ZUSTAND.FEHLER, waechterGrund, WAECHTER_ANZEIGE)
+      this.emit('ereignis', run.id, { art: 'fehler', text: waechterGrund, anzeige: WAECHTER_ANZEIGE })
       this.emit('ereignis', run.id, { art: 'lauf_ende', zustand: runs.ZUSTAND.FEHLER })
       return
     }
@@ -366,8 +379,8 @@ export class Engine extends EventEmitter {
           this.fortsetzungen.delete(run.id)
           this.torPruefer.delete(run.id)
           const msg = 'Der Schritt wurde nach mehreren Anlaeufen nicht abgeschlossen (Kapitel/Reviews fehlen weiterhin).'
-          await runs.beenden(run.id, runs.ZUSTAND.FEHLER, msg)
-          this.emit('ereignis', run.id, { art: 'fehler', text: msg })
+          await runs.beenden(run.id, runs.ZUSTAND.FEHLER, msg, msg)
+          this.emit('ereignis', run.id, { art: 'fehler', text: msg, anzeige: msg })
           this.emit('ereignis', run.id, { art: 'lauf_ende', zustand: runs.ZUSTAND.FEHLER })
         } else {
           this.fortsetzungen.set(run.id, n)
@@ -383,7 +396,8 @@ export class Engine extends EventEmitter {
         this.fortsetzungen.delete(run.id)
         this.torPruefer.delete(run.id)
         const zustand = letzterFehler ? runs.ZUSTAND.FEHLER : runs.ZUSTAND.FERTIG
-        await runs.beenden(run.id, zustand, letzterFehler ? 'Der letzte Schritt endete mit einem Fehler.' : null)
+        const msg = letzterFehler ? 'Der letzte Schritt endete mit einem Fehler.' : null
+        await runs.beenden(run.id, zustand, msg, msg)
         this.emit('ereignis', run.id, { art: 'lauf_ende', zustand })
       }
     } catch (e) {
@@ -392,8 +406,9 @@ export class Engine extends EventEmitter {
       if (!abort.signal.aborted) {
         this.fortsetzungen.delete(run.id)
         this.torPruefer.delete(run.id)
-        await runs.beenden(run.id, runs.ZUSTAND.FEHLER, String(e?.message || e))
-        this.emit('ereignis', run.id, { art: 'fehler', text: String(e?.message || e) })
+        const roh = String(e?.message || e)
+        await runs.beenden(run.id, runs.ZUSTAND.FEHLER, roh, TECHNISCHER_FEHLER_ANZEIGE)
+        this.emit('ereignis', run.id, { art: 'fehler', text: roh, anzeige: TECHNISCHER_FEHLER_ANZEIGE })
         this.emit('ereignis', run.id, { art: 'lauf_ende', zustand: runs.ZUSTAND.FEHLER })
       }
     } finally {

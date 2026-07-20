@@ -418,13 +418,47 @@ export async function readKapitelAnsicht(nummer) {
 }
 
 /**
+ * Kurzer Arbeitstitel je Kapitel aus der "Kapitelstruktur"-Tabelle (Spalte "Kapitel
+ * (Arbeitstitel)"), keyed nach Nr. — ergaenzt den langen Roter-Faden-Satz (unten) um einen
+ * kurzen, listentauglichen Namen (Befund 5, Frontend-Review: der volle Satz brach in Sidebar,
+ * TOR-Liste und zwei Dialogtiteln auf 1-2 Zeichen ab). Liefert eine Map statt eines Arrays, damit
+ * readGliederung() beide Quellen unabhaengig voneinander parsen und zusammenfuehren kann — die
+ * Argumentationslinie bleibt die massgebliche Kapitelliste (Nummerierung, Filter), diese Tabelle
+ * liefert nur den kurzen Namen dazu.
+ */
+function leseKapitelstrukturArbeitstitel(md) {
+  const block = abschnitt(md, 'Kapitelstruktur')
+  const out = new Map()
+  if (!block) return out
+  const zeilen = block
+    .split('\n')
+    .map((z) => z.trim())
+    .filter((z) => z.startsWith('|'))
+  for (const z of zeilen.slice(2)) {
+    // Kopf- und Trennzeile ueberspringen
+    const zellen = z.split('|').slice(1, -1).map((c) => c.trim())
+    if (zellen.length < 2) continue
+    const nr = Number(/^\d+/.exec(zellen[0])?.[0])
+    if (!Number.isFinite(nr)) continue
+    const titelKurz = klartext(zellen[1])
+    // Unausgefuellte Vorlagen-Zelle ("`TBD`") -> kein Arbeitstitel, nie den rohen String zeigen.
+    if (!titelKurz || /^TBD$/i.test(titelKurz)) continue
+    out.set(nr, titelKurz)
+  }
+  return out
+}
+
+/**
  * Kapitelueberschriften aus der freigegebenen Gliederung — die Soll-Struktur.
  *
  * Liest bewusst die "Argumentationslinie" (ein Satz pro Kapitel, die Funktion im roten Faden) statt
- * der Kapitelstruktur-Tabelle: das ist als Sidebar-Untertitel informativer als ein blosser Arbeitstitel
- * ("Wer Post-hoc-Erklaerbarkeit ordnen und bewerten will, muss zuerst die Begriffe klaeren…" statt nur
- * "Grundlagen"). Auf genau diesen Abschnitt begrenzt (nicht das ganze Dokument durchsucht) — sonst
- * matcht die Nummerierungs-Regex jede zufaellige nummerierte Zeile anderswo im Dokument mit.
+ * der Kapitelstruktur-Tabelle für die Kapitelliste selbst: das ist als Untertitel informativer als
+ * ein blosser Arbeitstitel ("Wer Post-hoc-Erklaerbarkeit ordnen und bewerten will, muss zuerst die
+ * Begriffe klaeren…" statt nur "Grundlagen"). Auf genau diesen Abschnitt begrenzt (nicht das ganze
+ * Dokument durchsucht) — sonst matcht die Nummerierungs-Regex jede zufaellige nummerierte Zeile
+ * anderswo im Dokument mit. Der kurze Arbeitstitel aus der Kapitelstruktur-Tabelle wird zusaetzlich
+ * als `titelKurz` angehaengt (Befund 5) — die Oberflaeche nutzt ihn als primaere Bezeichnung und
+ * zeigt den Roter-Faden-Satz nur noch als Untertext/Tooltip.
  */
 export async function readGliederung() {
   const md = await readText(PATHS.gliederung)
@@ -432,7 +466,12 @@ export async function readGliederung() {
   const block = abschnitt(md, 'Argumentationslinie (roter Faden in einem Satz pro Kapitel)')
   const kapitel = []
   if (block) {
-    const re = /^\s*(?:[-*]\s+)?(?:\*\*)?(\d+(?:\.\d+)?)[.)]?\s+([^\n*|]+?)(?:\*\*)?\s*$/gm
+    // Titel-Erfassungsgruppe erlaubt Sternchen (Inline-Fettung/-Kursivierung) im Titeltext selbst
+    // statt ihn komplett abzulehnen — vorher liess "1. **Grundlagen** — Wer …" (ein voellig
+    // natuerlicher Schreibstil) die ganze Kapitel-Erkennung leer laufen (Befund 7, Frontend-Review).
+    // klartext() entfernt die Sternchen anschliessend wie gehabt. "|" bleibt ausgeschlossen, damit
+    // Tabellenzeilen der Kapitelstruktur weiterhin nicht als Kapitel-Zeilen missverstanden werden.
+    const re = /^\s*(?:[-*]\s+)?(?:\*\*)?(\d+(?:\.\d+)?)[.)]?\s+([^\n|]+?)(?:\*\*)?\s*$/gm
     let m
     while ((m = re.exec(block))) {
       const nr = m[1]
@@ -444,11 +483,14 @@ export async function readGliederung() {
       kapitel.push({ nummer: Number(nr), titel })
     }
   }
+  const arbeitstitel = leseKapitelstrukturArbeitstitel(md)
   const gesehen = new Set()
   return {
     vorhanden: true,
     raw: md,
-    kapitel: kapitel.filter((k) => (gesehen.has(k.nummer) ? false : gesehen.add(k.nummer))),
+    kapitel: kapitel
+      .filter((k) => (gesehen.has(k.nummer) ? false : gesehen.add(k.nummer)))
+      .map((k) => ({ ...k, titelKurz: arbeitstitel.get(k.nummer) || null })),
   }
 }
 
@@ -742,6 +784,18 @@ export async function readAll() {
       text: `Zitierfaehig (CITABLE), aber die Datei fehlt: ${quellen.citableOhneDatei
         .map((f) => f.key || f.datei)
         .join(', ')}. Nach dem Zitations-Gesetz darf eine Quelle ohne Datei nie CITABLE sein.`,
+    })
+  }
+
+  // TOR 2 ist freigegeben, aber aus der Gliederung liessen sich keine Kapitel lesen -- meist ein
+  // Formatierungsproblem im Abschnitt "Argumentationslinie" (z.B. eine Nummerierung, die die Regex
+  // nicht erkennt). Ohne diesen Hinweis zeigt die Kapitel-Uebersicht still "Erscheint, sobald die
+  // Gliederung freigegeben ist.", obwohl TOR 2 direkt daneben als freigegeben erscheint (Befund 7).
+  const tor2Frei = status.tore.some((t) => t.nummer === 2 && t.freigegeben)
+  if (tor2Frei && gliederung.vorhanden && !gliederung.kapitel.length) {
+    abgleich.push({
+      art: 'warnung',
+      text: 'TOR 2 (Gliederung) ist freigegeben, aber aus outline/gliederung.md liessen sich keine Kapitel lesen. Vermutlich ein Formatierungsproblem im Abschnitt „Argumentationslinie".',
     })
   }
 

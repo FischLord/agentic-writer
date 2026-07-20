@@ -150,8 +150,13 @@ export async function markiereTorFrei(id, tor) {
   return run
 }
 
-export async function beenden(id, zustand, fehler = null) {
-  return updateRun(id, { zustand, fehler, tor: null, torFrage: null })
+/**
+ * fehlerAnzeige ist die laienverstaendliche Klartext-Variante von fehler (Befund 3,
+ * Frontend-Review) -- fehler bleibt die technische Diagnose (Server-Logs/Debugging), die
+ * Oberflaeche zeigt nur noch fehlerAnzeige.
+ */
+export async function beenden(id, zustand, fehler = null, fehlerAnzeige = null) {
+  return updateRun(id, { zustand, fehler, fehlerAnzeige, tor: null, torFrage: null })
 }
 
 /**
@@ -167,6 +172,7 @@ export async function bereinigeBeimStart() {
     if (r.zustand === ZUSTAND.LAEUFT) {
       r.zustand = ZUSTAND.FEHLER
       r.fehler = 'Der Server wurde beendet, waehrend dieser Lauf arbeitete. Bitte neu starten.'
+      r.fehlerAnzeige = r.fehler // bereits klartextlich, siehe beenden()
       r.aktualisiert = new Date().toISOString()
       geaendert = true
     }

@@ -54,9 +54,18 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
         const c = claims[id]
         const status = (c?.status || 'OHNE').toUpperCase()
         const quelle = c?.quelle ? quellen[c.quelle] : null
-        const wer = quelle ? `${quelle.autor || quelle.key}${quelle.jahr ? ' ' + quelle.jahr : ''}` : (c?.quelle || '?')
+        // Sichtbarer Klartext statt eines bedeutungslosen "?" — sowohl die Marke als auch der
+        // Tooltip duerfen keine interne Kennung (Claim-ID) oder Systembegriff ("Register")
+        // zeigen, das liest sonst niemand ohne Systemkenntnis als Erklaerung (Befund 6).
+        let wer
+        if (quelle) wer = `${quelle.autor || quelle.key}${quelle.jahr ? ' ' + quelle.jahr : ''}`
+        else if (c?.quelle) wer = c.quelle
+        else if (c) wer = 'keine Quelle zugeordnet'
+        else wer = 'kein Beleg hinterlegt'
         const seite = c?.seite ? `, S. ${c.seite}` : ''
-        const titel = c ? `${c.claim || ''}\nBeleg: ${wer}${seite} — Status ${status}` : `Claim ${id} nicht im Register`
+        const titel = c
+          ? `${c.claim || ''}\nBeleg: ${wer}${seite} — Status ${status}`
+          : 'Für diese Aussage ist noch kein Beleg zugeordnet.'
         const cls = status === 'BELEGT' ? 'belegt' : status === 'UNCERTAIN' || status === 'OFFEN' ? 'unsicher' : 'ohne'
         return `<span class="beleg beleg-${cls}" title="${escapeHtml(titel)}">◆ ${escapeHtml(wer)}${escapeHtml(seite)}</span>`
       })
