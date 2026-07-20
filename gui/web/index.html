@@ -111,6 +111,7 @@
               <input type="file" id="upload-quelle" accept=".pdf" multiple class="sr-only" />
             </label>
           </div>
+          <button id="vorschlaege-oeffnen" class="tat vorschlaege-oeffnen-knopf">Quellen-Vorschläge suchen</button>
           <div id="quellen-ampel" class="quellen-ampel"></div>
           <!-- Dauerhaft erreichbare Quellen-Aktionen (nicht nur ueber die ephemere Naechster-Schritt-
                Karte) -- sonst wirkt das Recherche-Thema kaum vorhanden (Testlauf-Befund). -->
@@ -182,6 +183,22 @@
         <p class="overlay-hilfe" id="csl-hilfe" hidden>Kein lokaler CSL-Stil-Index gefunden. Lade die Datei stattdessen manuell hoch.</p>
         <input type="text" id="csl-suche" class="tor-kommentar" placeholder="z. B. APA, DGPs, IEEE …" aria-label="Zitierstil suchen" />
         <ul id="csl-treffer" class="csl-treffer"></ul>
+      </div>
+    </div>
+
+    <!-- Quellen-Vorschläge (OpenAlex) -->
+    <div id="vorschlaege-overlay" class="overlay" role="dialog" aria-modal="true" hidden>
+      <div class="overlay-box gross">
+        <div class="overlay-kopf">
+          <h3>Quellen-Vorschläge (OpenAlex)</h3>
+          <button id="vorschlaege-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <p class="overlay-hilfe">
+          Vorschläge, keine Übernahme: kein Treffer wird automatisch heruntergeladen oder ins Register
+          eingetragen. Prüfe die Eignung selbst und lege eine passende PDF wie gewohnt oben ab.
+        </p>
+        <input type="text" id="vorschlaege-suche" class="tor-kommentar" placeholder="Suchstring aus den Sucheaufträgen einfügen oder eigenes Thema …" aria-label="Quellen suchen" />
+        <ul id="vorschlaege-treffer" class="vorschlaege-treffer"></ul>
       </div>
     </div>
 

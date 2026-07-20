@@ -32,6 +32,7 @@ import * as lock from './lock.mjs'
 import { leseVerlauf } from './verlauf-persistenz.mjs'
 import * as CSL from './csl-repo.mjs'
 import { leseHistorie } from './token-historie.mjs'
+import { sucheQuellenVorschlaege } from './openalex.mjs'
 
 // Sperre, Aufraeumen und das eigentliche server.listen() passieren erst in starteServer() am
 // Dateiende — und nur, wenn diese Datei direkt gestartet wird (npm start). Beim Import aus einem
@@ -52,11 +53,35 @@ engine.on('ereignis', async (runId, ev) => {
   broadcast({ kanal: 'lauf', runId, ...ev })
   // Bei relevanten Aenderungen den Projektzustand nachschieben, damit das Cockpit aktuell bleibt.
   if (['ende', 'tor', 'lauf_ende', 'abgebrochen'].includes(ev.art)) {
+    if (ev.art === 'lauf_ende' && ev.zustand !== 'FEHLER') {
+      await versucheCslAutomatik(runId).catch(() => {})
+    }
     try {
       broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
     } catch {}
   }
 })
+
+/**
+ * Nutzer-Wunsch: nach einem erfolgreich abgeschlossenen /vorgaben-Lauf soll build/stil.csl
+ * automatisch befuellt werden, wenn vorgaben.md eindeutig einen CSL-Stil nennt -- manuelles Aendern
+ * (Suchen-Knopf, Upload) bleibt jederzeit moeglich, s. renderSetup(). Best effort und konservativ:
+ * eine bereits vorhandene stil.csl (manuell gewaehlt oder eine fruehere Automatik) wird NIE
+ * ueberschrieben, ein nicht eindeutiger/fehlender Treffer im lokalen CSL-Styles-Index bleibt einfach
+ * unautomatisiert (kein CSL_STYLES_REPO auf dieser Maschine ist der Normalfall, s. csl-repo.mjs).
+ */
+async function versucheCslAutomatik(runId) {
+  const run = await runs.findRun(runId)
+  if (!run || run.art !== 'vorgaben') return
+  const alles = await P.readAll()
+  if (alles.setup.csl) return
+  if (!alles.cslEmpfehlung) return
+  try {
+    await CSL.uebernehmeCslStil(alles.cslEmpfehlung, PATHS.csl)
+  } catch {
+    // kein eindeutiger Treffer im lokalen Index -- keine Automatik, Nutzer sucht/laedt manuell.
+  }
+}
 
 async function zustandKompakt() {
   const alles = await P.readAll()
@@ -246,6 +271,11 @@ async function api(req, res, url) {
     return sendJson(res, 200, { ereignisse: await leseVerlauf(runId) })
   }
 
+  if (req.method === 'GET' && p === '/api/quellen-vorschlaege') {
+    const q = url.searchParams.get('q') || ''
+    return sendJson(res, 200, { treffer: await sucheQuellenVorschlaege(q) })
+  }
+
   if (req.method === 'GET' && p === '/api/token-historie') {
     return sendJson(res, 200, { eintraege: await leseHistorie() })
   }
@@ -330,6 +360,7 @@ async function aktion(res, body) {
     let run
     switch (was) {
       case 'vorgaben': run = await A.starteVorgaben(); break
+      case 'vorgaben-klaeren': run = await A.starteVorgabenKlaerung(body.frage || '', body.antwort || ''); break
       case 'stilprofil': run = await A.starteStilprofil(); break
       case 'forschungsfrage': run = await A.starteForschungsfrage(body.thema || ''); break
       case 'gliederung': run = await A.starteGliederung(); break

@@ -4,7 +4,7 @@
  * sichtbar — ohne je ins Dateisystem zu muessen.
  */
 
-import { rendereKapitel, escapeHtml, inline } from './render-markdown.mjs'
+import { rendereKapitel, escapeHtml, inline, entferneGedankenstriche } from './render-markdown.mjs'
 import { aggregiereHistorie } from './token-historie.mjs'
 
 const $ = (id) => document.getElementById(id)
@@ -218,15 +218,51 @@ function renderAbgleich(abgleich) {
       const btn = el('button', 'tat', 'Jetzt sichten')
       btn.onclick = () => aktion({ was: a.aktion })
       z.append(btn)
+    } else if (a.art === 'entscheidung') {
+      // Offene Rueckfrage aus einem Dokument (z.B. vorgaben.md, s. findeOffenePunkte serverseitig).
+      // "Datei ansehen" allein liess offen, WIE die Frage geklaert wird -- vorgaben hat kein Tor und
+      // keinen Chat-Ausweg fuer beendete Laeufe (Nutzer-Befund: "sehr viele Entscheidung-noetig-
+      // Fenster, keine Ahnung wo ich was entscheiden kann"). "Klären" beantwortet sie direkt hier.
+      const knoepfe = el('div', 'abgleich-knoepfe')
+      const ansehenBtn = el('button', 'tat', 'Datei ansehen')
+      ansehenBtn.onclick = () => zeigeDatei(a.pfad, a.text)
+      knoepfe.append(ansehenBtn)
+      const klaerenBtn = el('button', 'tat', 'Klären')
+      klaerenBtn.onclick = () => oeffneKlaerung(z, a)
+      knoepfe.append(klaerenBtn)
+      z.append(knoepfe)
     } else if (a.pfad) {
-      // Offene Rueckfrage aus einem Dokument (z.B. vorgaben.md, s. findeOffenePunkte serverseitig):
-      // kein Server-Auftrag zum Ausloesen, nur die Datei zum Nachlesen.
       const btn = el('button', 'tat', 'Datei ansehen')
       btn.onclick = () => zeigeDatei(a.pfad, a.text)
       z.append(btn)
     }
     box.append(z)
   }
+}
+
+/** Klappt ein kleines Antwortformular direkt in der Banner-Zeile auf -- die offene Frage steht
+ * bereits im Zeilentext, ein eigenes Overlay waere hier nur ein zusaetzlicher Umweg. */
+function oeffneKlaerung(zeile, a) {
+  if (zeile.querySelector('.klaerung-form')) return // schon offen
+  const form = el('div', 'klaerung-form')
+  const feld = el('textarea', 'klaerung-eingabe')
+  feld.rows = 2
+  feld.placeholder = 'Deine Antwort/Entscheidung …'
+  form.append(feld)
+  const knoepfe = el('div', 'klaerung-knoepfe')
+  const absenden = el('button', 'knopf knopf-primaer', 'Absenden')
+  absenden.onclick = () => {
+    const antwort = feld.value.trim()
+    if (!antwort) return
+    aktion({ was: 'vorgaben-klaeren', frage: a.text, antwort })
+    form.remove()
+  }
+  const abbrechen = el('button', 'knopf knopf-still', 'Abbrechen')
+  abbrechen.onclick = () => form.remove()
+  knoepfe.append(absenden, abbrechen)
+  form.append(knoepfe)
+  zeile.append(form)
+  feld.focus()
 }
 
 /**
@@ -908,7 +944,7 @@ function verarbeiteLaufEreignis(m) {
     // Kapitel-Leseansicht), Zeilenumbrueche als <br> erhalten. Kein Block-Markdown noetig: Live-
     // Verlaufszeilen sind kurze Statustexte, keine ganzen Kapitel.
     zeile = el('div', 'v-zeile v-text')
-    zeile.innerHTML = m.text.split('\n').map((z) => inline(escapeHtml(z))).join('<br>')
+    zeile.innerHTML = entferneGedankenstriche(m.text).split('\n').map((z) => inline(escapeHtml(z))).join('<br>')
   } else if (m.art === 'fortschritt') {
     zeile = el('div', 'v-zeile v-fortschritt')
     if (m.subagent) zeile.append(el('span', 'agent', m.subagent))
@@ -1100,7 +1136,7 @@ function schliesseOverlay(id) {
 // Fokus-Fang: Tab innerhalb des offenen Overlays halten.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return
-  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'csl-overlay']
+  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'csl-overlay', 'vorschlaege-overlay']
     .map((id) => $(id))
     .find((o) => !o.hidden)
   if (!offen) return
@@ -1256,6 +1292,78 @@ let cslSucheDebounce = null
 $('csl-suche').addEventListener('input', () => {
   clearTimeout(cslSucheDebounce)
   cslSucheDebounce = setTimeout(() => ladeCslTreffer($('csl-suche').value), 200)
+})
+
+// ---------------------------------------------------------------- Quellen-Vorschläge (OpenAlex)
+
+let vorschlaegeToken = 0
+$('vorschlaege-oeffnen').onclick = () => {
+  $('vorschlaege-suche').value = ''
+  $('vorschlaege-treffer').innerHTML = ''
+  oeffneOverlay('vorschlaege-overlay', 'vorschlaege-suche')
+}
+async function ladeVorschlaege(q) {
+  const text = (q || '').trim()
+  if (!text) {
+    $('vorschlaege-treffer').innerHTML = ''
+    return
+  }
+  const eigenerToken = ++vorschlaegeToken
+  try {
+    const j = await api(`/api/quellen-vorschlaege?q=${encodeURIComponent(text)}`)
+    if (eigenerToken !== vorschlaegeToken) return // eine neuere Eingabe hat diese Anfrage ueberholt
+    renderVorschlaege(j.treffer)
+  } catch (e) {
+    if (eigenerToken !== vorschlaegeToken) return
+    $('vorschlaege-treffer').innerHTML = ''
+    $('vorschlaege-treffer').append(el('li', 'vorschlaege-leer', 'Suche fehlgeschlagen: ' + e.message))
+  }
+}
+function renderVorschlaege(treffer) {
+  const box = $('vorschlaege-treffer')
+  box.innerHTML = ''
+  if (!treffer.length) {
+    box.append(el('li', 'vorschlaege-leer', 'Keine Treffer (oder OpenAlex gerade nicht erreichbar).'))
+    return
+  }
+  for (const t of treffer) {
+    const li = el('li', 'vorschlaege-zeile')
+    li.append(el('div', 'vorschlaege-titel', t.titel))
+    const autorenText = t.autoren.length ? t.autoren.join(', ') : 'Autor:innen unbekannt'
+    li.append(el('div', 'vorschlaege-meta', `${autorenText}${t.jahr ? ' · ' + t.jahr : ''}`))
+    if (t.abstract) {
+      const kurz = t.abstract.length > 320 ? t.abstract.slice(0, 317).trim() + '…' : t.abstract
+      li.append(el('div', 'vorschlaege-abstract', kurz))
+    }
+    const links = el('div', 'vorschlaege-links')
+    // Immer target=_blank + noopener: oeffnet in einem neuen Tab, keine automatische Uebernahme --
+    // der Mensch sichtet, laedt bei Eignung selbst herunter und legt die Datei wie gewohnt ab.
+    if (t.oaPdfUrl) {
+      const a = el('a', 'tat', 'PDF öffnen')
+      a.href = t.oaPdfUrl
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      links.append(a)
+    }
+    if (t.landingUrl) {
+      const a2 = el('a', 'tat', 'Auf OpenAlex ansehen')
+      a2.href = t.landingUrl
+      a2.target = '_blank'
+      a2.rel = 'noopener noreferrer'
+      links.append(a2)
+    }
+    li.append(links)
+    box.append(li)
+  }
+}
+$('vorschlaege-schliessen').onclick = () => schliesseOverlay('vorschlaege-overlay')
+$('vorschlaege-overlay').onclick = (e) => {
+  if (e.target === $('vorschlaege-overlay')) schliesseOverlay('vorschlaege-overlay')
+}
+let vorschlaegeDebounce = null
+$('vorschlaege-suche').addEventListener('input', () => {
+  clearTimeout(vorschlaegeDebounce)
+  vorschlaegeDebounce = setTimeout(() => ladeVorschlaege($('vorschlaege-suche').value), 300)
 })
 
 // ---------------------------------------------------------------- Kapitel überarbeiten

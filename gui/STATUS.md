@@ -201,6 +201,50 @@ alle sechs zugesagten Punkte umgesetzt, plus ein zusätzlicher, während der Sit
 
 41 neue Tests, Suite jetzt bei **212 GUI-Tests** grün.
 
+**Update (2026-07-20, vierte Sitzung — Nutzung der neuen Recherche-Anbindung, Nachbesserungen):** Der
+Nutzer hat die dritte-Sitzung-Features benutzt und direktes Feedback gegeben (Tabellen-Darstellung,
+Umfang des Rechercheplaners, echte Quellen-Suche). Unterkapitel-Modellierung erneut auf Nutzer-Wunsch
+ausgelassen (siehe Abschnitt 6, Punkt 8).
+- **Markdown-Tabellen werden jetzt gerendert**: `suchauftraege.md`/`quellen-landkarte.md` sind
+  GFM-Tabellen — landeten bisher als ein einziger, kaum lesbarer Fliesstext-Absatz mit sichtbaren
+  `|`-Zeichen und rohem `<br>`. `render-markdown.mjs` erkennt jetzt Kopf-/Trennzeile/Body und rendert
+  eine echte `<table>`, `<br>` in Zellen (Konvention für Mehrzeiligkeit, z. B. Suchstrings je Sprache)
+  wird gezielt zurückübersetzt. Overlay dafür breiter gestellt (`min(1200px, 92vw)` statt 900px),
+  Tabellen selbst scrollbar (`display:block; overflow-x:auto`) statt die Seite zu sprengen; die
+  Kapitel-Leseansicht bleibt unabhängig davon auf ihrer lesbaren 72ch-Breite.
+- **Rechercheplaner gestrafft**: Agent-Definition + GUI-Prompt verlangen jetzt höchstens 6–8
+  priorisierte, gebündelte Suchaufträge statt einer Zeile pro Unterfrage, plus einen neuen Abschnitt
+  „## Empfohlener Quellenumfang" (Spanne, aus dem Umfangsbudget der Arbeit begründet).
+- **OpenAlex-Quellenvorschläge** (Nutzer: „vielleicht gibt es ja eine API … research subagent
+  losschicken"): ein Recherche-Agent verglich OpenAlex, Semantic Scholar, CrossRef, CORE, Europe PMC,
+  BASE — Google Scholar hat keine offizielle API (Scraping verstößt gegen ToS), SerpApi wäre eine
+  kostenpflichtige Drittanbieter-Lösung dafür (Nutzer-Entscheidung: vorerst nicht). **OpenAlex**
+  gewinnt: kein API-Key nötig, kostenlos, direkte Open-Access-PDF-Links, beste deutschsprachige
+  Geistes-/Sozialwissenschafts-Abdeckung. Neues Modul `openalex.mjs` + Such-Overlay im Cockpit (Titel/
+  Autor:innen/Jahr/Abstract/PDF-Link/OpenAlex-Landingpage). **Reine Vorschlagsschicht** — kein
+  „Übernehmen"-Knopf, alle Links öffnen extern (`target=_blank`), nichts wird automatisch
+  heruntergeladen oder ins Register eingetragen. Grundgesetz 3 („Der Mensch ist die Retrieval-
+  Schicht") bleibt damit unangetastet.
+- **CSL-Automatik nach `/vorgaben`**: erkennt `/vorgaben` eine eindeutige CSL-Empfehlung und liegt
+  noch keine `build/stil.csl`, wird sie jetzt automatisch aus dem lokalen CSL-Styles-Index übernommen
+  — eine bereits vorhandene Datei (manuell gewählt oder aus einer früheren Automatik) wird nie
+  überschrieben, manuelles Ändern (Suchen-Knopf, Upload) bleibt jederzeit möglich.
+- **„Entscheidung klären"-Mechanismus**: offene Rückfragen aus `vorgaben.md` (Diskrepanz-Banner,
+  Art „entscheidung") hatten bisher nur „Datei ansehen" (read-only) — keinen Weg, die Frage
+  tatsächlich zu beantworten (`/vorgaben` hat kein Tor, kein Chat-Ausweg für beendete Läufe).
+  Nutzer-Befund: „sehr viele Entscheidung-nötig-Fenster, keine Ahnung wo ich was entscheiden kann".
+  Jetzt klappt „Klären" ein Antwortformular direkt in der Banner-Zeile auf; die Antwort startet einen
+  neuen `vorgaben`-Lauf, der gezielt nur die betroffene Zeile aktualisiert.
+- **Gedankenstriche auch aus Dokument-Inhalten entfernt** (Nutzer: „gehen mir auf den Keks"): der
+  ältere Fix deckte nur statische UI-Texte ab, nicht agentengenerierte Dokumentinhalte (`vorgaben.md`,
+  Kapiteltext, Live-Verlauf-Agententext) — dort sind Gedankenstriche typische Modell-Prosa. Neue reine
+  Funktion `entferneGedankenstriche()` in `render-markdown.mjs`, angewendet in der Kapitel-Leseansicht,
+  dem „Ansehen"-Overlay und dem Live-Verlauf. **Betrifft nur die Anzeige**, nicht die gespeicherte
+  Datei/den DOCX-Export — das wäre ein Eingriff in Arbeitsinhalt, der nur schreibagent/Stil-Agenten
+  zusteht. Der Bis-Strich (–, U+2013, z. B. Seitenspannen) bleibt bewusst unangetastet.
+
+21 neue Tests, Suite jetzt bei **233 GUI-Tests** grün.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)
@@ -369,7 +413,13 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
      kollidieren (`titelKurz` wird überschrieben), kein Fehler, aber falsches Ergebnis. Offene Frage
      fuer spaeter: braucht es eine dokumentierte/erzwungene Unterkapitel-Ebene, oder reicht "bewusst
      nicht modelliert, schreibagent entscheidet frei" als Design — und falls Ersteres, muss die
-     GUI-Tabellen-Parsing-Kollision zuerst behoben werden.
+     GUI-Tabellen-Parsing-Kollision zuerst behoben werden. **Erneut auf Nutzer-Wunsch ausgelassen**
+     (dritte UND vierte Sitzung, 2026-07-20) — diesmal mit einer konkreten UI-Idee des Nutzers fuer
+     spaeter: Unterkapitel im Cockpit einklappbar zeigen (aus den bereits geschriebenen `##`/`###`-
+     Ueberschriften der Kapiteldateien gelesen, kein neues Agenten-/Template-Konzept noetig) und am
+     Oberkapitel anzeigen, wie viele Unterkapitel "fertig" sind — Fertigkeitsstatus pro Unterkapitel
+     gibt es serverseitig aber noch nirgends, muesste zuerst definiert werden (was heisst "ein
+     Unterkapitel ist fertig"? Es gibt keine Claim-/Review-Granularitaet unterhalb des Kapitels).
 
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT
@@ -391,7 +441,8 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 - **Arbeit ist reiner Fließtext** — Abbildungen/Anhang unkritisch.
 - **Echten `/kapitel`-Lauf verifizieren: ja** — offen.
 - Live-Ansicht-Ebene: **nach eigenem Ansehen entscheiden** — offen.
-- **Keine Gedankenstriche („—") im sichtbaren UI-Text** — Nutzer-Vorgabe, umgesetzt.
+- **Keine Gedankenstriche („—") im sichtbaren UI-Text** — Nutzer-Vorgabe, umgesetzt; in der vierten
+  Sitzung auf agentengenerierte Dokumentinhalte (Kapiteltext, Live-Verlauf) ausgeweitet, s. Abschnitt 2.
 - **Listen-/Widget-Zeilen (Einrichtung, Kapitel) brauchen konsistente Breite/Symmetrie** —
   Nutzer-Feedback, für Einrichtung + Kapitel-Knöpfe umgesetzt; gilt als Leitlinie für künftige
   ähnliche Widgets.
@@ -402,8 +453,15 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 - **Token-Statistik: echte sitzungsübergreifende Historie statt nur aktueller Sitzung** —
   Nutzer-Entscheidung (2026-07-20, dritte Sitzung), umgesetzt (`token-historie.mjs`, ein Eintrag pro
   abgeschlossenem Lauf).
-- **Gliederungstiefe (1.1, 1.1.1) modellieren: diesmal ausgelassen** — Nutzer-Entscheidung
-  (2026-07-20, dritte Sitzung), bleibt offene Design-Frage, siehe Abschnitt 6, Punkt 8.
+- **Gliederungstiefe (1.1, 1.1.1) modellieren: diesmal (und in der vierten Sitzung erneut)
+  ausgelassen** — Nutzer-Entscheidung, bleibt offene Design-Frage mit konkreter UI-Idee, siehe
+  Abschnitt 6, Punkt 8.
+- **Automatische Quellen-Vorschläge: nur OpenAlex, kein SerpApi** — Nutzer-Entscheidung
+  (2026-07-20, vierte Sitzung): SerpApi (Google-Scholar-Ergebnisse über einen kostenpflichtigen
+  Drittanbieter) wurde nach Recherche und Kosten-/Aufwandsabwägung vorerst nicht integriert; OpenAlex
+  (kostenlos, kein Key) umgesetzt.
+- **CSL-Automatik nach `/vorgaben`: ja, mit manuellem Override** — Nutzer-Entscheidung
+  (2026-07-20, vierte Sitzung), umgesetzt (überschreibt nie eine bereits vorhandene `stil.csl`).
 
 ---
 

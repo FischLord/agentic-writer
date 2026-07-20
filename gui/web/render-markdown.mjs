@@ -16,12 +16,42 @@ export function escapeHtml(s) {
     .replace(/"/g, '&quot;')
 }
 
+/**
+ * Entfernt KI-typische Gedankenstriche (—, U+2014) aus dargestelltem Text -- Nutzer-Vorgabe, betrifft
+ * NUR diese Anzeige, nie die gespeicherte Datei/den DOCX-Export (das waere ein Eingriff in
+ * Arbeitsinhalt, den nur schreibagent/stil-Agenten vornehmen duerfen). Der Bis-Strich (–, U+2013,
+ * z. B. "10–20 Seiten", Seitenspannen in Zitaten) bleibt bewusst unangetastet.
+ */
+export function entferneGedankenstriche(text) {
+  return text.replace(/\s+—\s+/g, ', ').replace(/—/g, '-')
+}
+
 /** Inline-Markdown (Fett/Kursiv) auf bereits escaptem Text. */
 export function inline(s) {
   return s
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
     .replace(/_([^_]+)_/g, '<em>$1</em>')
+}
+
+/** Trennzeile einer GFM-Tabelle: nur -/:/| und Leerraum, mindestens ein Bindestrich. */
+function istTabellenTrennzeile(z) {
+  return z.includes('-') && /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/.test(z)
+}
+
+/** Zerlegt eine Tabellenzeile in ihre Zellen (fuehrende/abschliessende | optional). */
+function zerlegeTabellenzeile(z) {
+  let s = z.trim()
+  if (s.startsWith('|')) s = s.slice(1)
+  if (s.endsWith('|')) s = s.slice(0, -1)
+  return s.split('|').map((c) => c.trim())
+}
+
+/** Zell-Inhalt inline gerendert; `<br>`/`<br/>` (haeufige Konvention fuer Mehrzeiligkeit IN einer
+ * Tabellenzelle, z.B. Suchstrings je Sprache) wird nach dem Escapen gezielt zurueckuebersetzt --
+ * sicher, weil NUR dieser exakte, feste String erzeugt wird, unabhaengig vom Zellinhalt. */
+function zellinhalt(z) {
+  return inline(z).replace(/&lt;br\s*\/?&gt;/gi, '<br>')
 }
 
 /**
@@ -43,8 +73,11 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
     return `\0${marken.length - 1}\0`
   }
 
+  // 0. KI-typische Gedankenstriche zuerst raus, bevor Claim-Anker/Zitate verarbeitet werden.
+  const bereinigterText = entferneGedankenstriche(text)
+
   // 1. Claim-Anker -> Beleg-Marken (oder entfernen)
-  let t = text.replace(/<!--\s*claim:\s*([^>]*?)\s*-->/g, (_, ids) => {
+  let t = bereinigterText.replace(/<!--\s*claim:\s*([^>]*?)\s*-->/g, (_, ids) => {
     if (!zeigeBelege) return ''
     const marks = ids
       .split(',')
@@ -98,10 +131,36 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
       inListe = false
     }
   }
-  for (const zeile of zeilen) {
-    const roh = zeile.trim()
+  let i = 0
+  while (i < zeilen.length) {
+    const roh = zeilen[i].trim()
     if (!roh) {
       schliesseListe()
+      i++
+      continue
+    }
+    // Tabelle (GFM): Kopfzeile mit | direkt gefolgt von einer Trennzeile aus nur -/:/|. Registerartige
+    // Dokumente (suchauftraege.md, quellen-landkarte.md) sind Tabellen -- ohne diese Erkennung landete
+    // jede Zeile als ein einziger, kaum lesbarer Fliesstext-Absatz mit sichtbaren |-Zeichen (Nutzer-
+    // Befund).
+    if (roh.includes('|') && i + 1 < zeilen.length && istTabellenTrennzeile(zeilen[i + 1].trim())) {
+      schliesseListe()
+      const kopf = zerlegeTabellenzeile(roh)
+      i += 2 // Kopf- und Trennzeile ueberspringen
+      const zeilenZellen = []
+      while (i < zeilen.length && zeilen[i].trim().includes('|')) {
+        zeilenZellen.push(zerlegeTabellenzeile(zeilen[i].trim()))
+        i++
+      }
+      html.push('<table><thead><tr>' + kopf.map((z) => `<th>${zellinhalt(z)}</th>`).join('') + '</tr></thead>')
+      if (zeilenZellen.length) {
+        html.push(
+          '<tbody>' +
+            zeilenZellen.map((cs) => '<tr>' + cs.map((z) => `<td>${zellinhalt(z)}</td>`).join('') + '</tr>').join('') +
+            '</tbody>',
+        )
+      }
+      html.push('</table>')
       continue
     }
     const h = /^(#{1,4})\s+(.*)$/.exec(roh)
@@ -109,6 +168,7 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
       schliesseListe()
       const stufe = h[1].length + 1 // # -> h2 (Dialogtitel bleibt h3)
       html.push(`<h${stufe}>${inline(h[2])}</h${stufe}>`)
+      i++
       continue
     }
     if (/^[-*]\s+/.test(roh)) {
@@ -117,15 +177,18 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
         inListe = true
       }
       html.push(`<li>${inline(roh.replace(/^[-*]\s+/, ''))}</li>`)
+      i++
       continue
     }
     if (/^&gt;\s?/.test(roh)) {
       schliesseListe()
       html.push(`<blockquote>${inline(roh.replace(/^&gt;\s?/, ''))}</blockquote>`)
+      i++
       continue
     }
     schliesseListe()
     html.push(`<p>${inline(roh)}</p>`)
+    i++
   }
   schliesseListe()
 

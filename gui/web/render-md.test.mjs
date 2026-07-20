@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rendereKapitel } from './render-markdown.mjs'
+import { rendereKapitel, entferneGedankenstriche } from './render-markdown.mjs'
 
 const claims = {
   'K03-C01': { id: 'K03-C01', kapitel: '3', claim: 'Growth Mindset erhoeht Leistung', quelle: 'dweck2017', seite: '42', status: 'BELEGT' },
@@ -115,4 +115,61 @@ test('Alleinstehender Claim-Anker auf eigener Zeile wird trotz zeile.trim() korr
   })
   assert.match(html, /beleg beleg-belegt/)
   assert.ok(!html.includes('\0'), 'kein unaufgeloester Platzhalter-Rest im Ergebnis')
+})
+
+// Regressionstest (Nutzer-Befund): registerartige Dokumente wie suchauftraege.md sind GFM-Tabellen
+// und landeten bisher als ein einziger, kaum lesbarer Fliesstext-Absatz mit sichtbaren |-Zeichen.
+test('GFM-Tabelle wird als echte <table> gerendert, nicht als Fliesstext mit |-Zeichen', () => {
+  const md = [
+    '| # | Auftrag | Status |',
+    '|---|---------|--------|',
+    '| 1 | Emotionale Kompetenz UND Grundschule | offen |',
+    '| 2 | **Empathie** bei Kindern | *erledigt* |',
+  ].join('\n')
+  const html = rendereKapitel(md, { claims, quellen, zeigeBelege: true })
+  assert.match(html, /<table>/)
+  assert.match(html, /<th>#<\/th>/)
+  assert.match(html, /<th>Auftrag<\/th>/)
+  assert.match(html, /<td>Emotionale Kompetenz UND Grundschule<\/td>/)
+  assert.match(html, /<strong>Empathie<\/strong>/, 'Inline-Markdown muss auch in Zellen wirken')
+  assert.ok(!html.includes('| 1 |'), 'keine rohen Pipe-Zeichen mehr im Ergebnis')
+})
+
+test('GFM-Tabelle: <br> in einer Zelle (Mehrzeiligkeit, z.B. Suchstrings je Sprache) wird als Zeilenumbruch gerendert, nicht als Text', () => {
+  const md = [
+    '| Datenbank | Suchstring |',
+    '|-----------|------------|',
+    '| Google Scholar | DE: "Klassenrat"<br>EN: "class meeting" |',
+  ].join('\n')
+  const html = rendereKapitel(md, { claims, quellen, zeigeBelege: true })
+  assert.match(html, /<td>DE: &quot;Klassenrat&quot;<br>EN: &quot;class meeting&quot;<\/td>/)
+  assert.ok(!html.includes('&lt;br&gt;'), 'br darf nicht als sichtbarer Text erscheinen')
+})
+
+test('Text ohne Trennzeile bleibt normaler Absatz (kein Fehlalarm bei einzelnem |)', () => {
+  const html = rendereKapitel('Das Verhältnis von A | B ist relevant.', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /<p>Das Verhältnis von A \| B ist relevant\.<\/p>/)
+  assert.ok(!html.includes('<table>'))
+})
+
+// Regressionstest (Nutzer-Vorgabe): "die ai gedankenstriche muessen aus den sichtbaren bereichen
+// entfernt werden". Der aeltere Fix deckte nur statische UI-Texte ab, nicht agentengenerierte
+// Dokumentinhalte (vorgaben.md, Kapiteltext) -- dort sind Gedankenstriche typische Modell-Prosa.
+test('entferneGedankenstriche: umgebener Gedankenstrich wird zu Komma, Bis-Strich bleibt unangetastet', () => {
+  assert.equal(
+    entferneGedankenstriche('Ein Einschub — mitten im Satz — bleibt lesbar.'),
+    'Ein Einschub, mitten im Satz, bleibt lesbar.',
+  )
+  assert.equal(entferneGedankenstriche('Wort—Wort ohne Leerzeichen'), 'Wort-Wort ohne Leerzeichen')
+  assert.equal(
+    entferneGedankenstriche('Der Umfang betraegt 10–20 Seiten.'),
+    'Der Umfang betraegt 10–20 Seiten.',
+    'Bis-Strich (U+2013, Seitenspannen) darf NICHT angefasst werden',
+  )
+})
+
+test('rendereKapitel entfernt Gedankenstriche aus dem dargestellten Dokumenttext', () => {
+  const html = rendereKapitel('Ein Absatz — mit einem Einschub — und Substanz.', { claims, quellen, zeigeBelege: true })
+  assert.ok(!html.includes('—'), 'kein Gedankenstrich mehr im gerenderten HTML')
+  assert.match(html, /<p>Ein Absatz, mit einem Einschub, und Substanz\.<\/p>/)
 })

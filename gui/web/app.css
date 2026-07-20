@@ -160,6 +160,17 @@ body {
   display: flex; gap: 0.6rem; align-items: flex-start;
 }
 .abgleich-zeile .marke { font-weight: 700; flex-shrink: 0; }
+.abgleich-zeile { flex-wrap: wrap; }
+.abgleich-knoepfe { display: flex; gap: 0.4rem; flex-shrink: 0; margin-left: auto; }
+/* Antwortformular fuer "Klären" -- volle Zeilenbreite unter Text/Knoepfen, damit es nicht gequetscht
+   in derselben schmalen Flex-Zeile hocken muss. */
+.klaerung-form { flex-basis: 100%; margin-top: 0.5rem; }
+.klaerung-eingabe {
+  width: 100%; box-sizing: border-box; border: 1px solid var(--rand); border-radius: 8px;
+  padding: 0.5rem 0.6rem; font-family: var(--font); font-size: 0.88rem;
+  background: var(--flaeche); color: var(--text); resize: vertical;
+}
+.klaerung-knoepfe { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 .abgleich-zeile.fehler { background: var(--fehler-bg); color: var(--fehler); }
 .abgleich-zeile.warnung { background: var(--warnung-bg); color: var(--warnung); }
 .abgleich-zeile.hinweis, .abgleich-zeile.lesefehler { background: var(--flaeche-2); color: var(--text-leise); }
@@ -444,7 +455,13 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
 /* Markdown-Dateien (.md) werden gerendert statt als Rohtext gezeigt (Testlauf-Befund: schwer
    lesbar bei vorgaben.md/forschungsfrage.md/gliederung.md mit viel Formatierung) -- dieselbe
    Typografie wie die Kapitel-Leseansicht (.lese-inhalt), daher hier die Mono-/Pre-Vorgaben aufheben. */
-.datei-inhalt.lese-inhalt { white-space: normal; font-family: var(--font); font-size: 1rem; word-break: normal; }
+.datei-inhalt.lese-inhalt {
+  white-space: normal; font-family: var(--font); font-size: 1rem; word-break: normal;
+  /* Diese Ansicht ist keine Lese-Prosa wie die Kapitel-Leseansicht (die .lese-inhalt sonst auf 72ch
+     Zeilenlaenge begrenzt) -- Vorgaben/Sucheaufträge & Co. sind Referenz-/Tabellendokumente und
+     sollen die volle, jetzt breitere Overlay-Breite nutzen (Nutzer-Befund: Tabellen brauchten Platz). */
+  max-width: none;
+}
 
 /* --- CSL-Stil suchen --- */
 .csl-treffer { list-style: none; margin: 0.75rem 1.2rem 1rem; padding: 0; max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.3rem; }
@@ -455,8 +472,25 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
 .csl-treffer-knopf:hover { background: var(--rand); }
 .csl-leer { color: var(--text-leise); font-size: 0.85rem; padding: 0.4rem 0; }
 
+/* --- Quellen-Vorschläge (OpenAlex) --- */
+.vorschlaege-oeffnen-knopf { width: 100%; box-sizing: border-box; }
+.vorschlaege-treffer {
+  list-style: none; margin: 0.75rem 1.2rem 1rem; padding: 0; max-height: 55vh; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 0.6rem;
+}
+.vorschlaege-zeile { background: var(--flaeche-2); border-radius: 8px; padding: 0.65rem 0.8rem; }
+.vorschlaege-titel { font-weight: 600; font-size: 0.92rem; margin-bottom: 0.15rem; }
+.vorschlaege-meta { color: var(--text-leise); font-size: 0.8rem; margin-bottom: 0.35rem; }
+.vorschlaege-abstract { font-size: 0.85rem; line-height: 1.5; margin-bottom: 0.5rem; }
+.vorschlaege-links { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.vorschlaege-links a.tat { text-decoration: none; display: inline-block; }
+.vorschlaege-leer { color: var(--text-leise); font-size: 0.85rem; padding: 0.4rem 0; }
+
 /* --- Kapitel-Leseansicht --- */
-.overlay-box.gross { max-width: 900px; }
+/* Nutzer-Befund: registerartige Dokumente (suchauftraege.md, breite Tabellen) brauchten mehr Platz
+   als die urspruengliche 900px -- der Kapitel-Leseansicht (Fliesstext, an .lese-inhalt max-width:
+   72ch gebunden, s.u.) schadet die groessere Breite nicht, die bleibt unabhaengig davon lesbar-schmal. */
+.overlay-box.gross { max-width: min(1200px, 92vw); }
 .lese-kopf-rechts { display: flex; align-items: center; gap: 1rem; }
 .lese-schalter { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text-leise); cursor: pointer; }
 .lese-inhalt {
@@ -473,6 +507,17 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
   margin: 0 0 0.9rem; padding: 0.4rem 0.9rem; border-left: 3px solid var(--rand);
   color: var(--text-leise);
 }
+/* Registerartige Dokumente (suchauftraege.md, quellen-landkarte.md) sind Tabellen -- oft breiter als
+   die Lesespalte (max-width: 72ch). display:block + overflow-x:auto macht die TABELLE selbst
+   scrollbar, ohne die Seite zu sprengen oder eine zusaetzliche Wrapper-Div zu brauchen. */
+.lese-inhalt table {
+  display: block; overflow-x: auto; max-width: 100%; margin: 0 0 1rem;
+  border-collapse: collapse; font-size: 0.88rem;
+}
+.lese-inhalt th, .lese-inhalt td {
+  border: 1px solid var(--rand); padding: 0.45rem 0.6rem; text-align: left; vertical-align: top;
+}
+.lese-inhalt th { background: var(--flaeche-2); font-weight: 650; white-space: nowrap; }
 /* Beleg-Marke (aus dem Claim-Anker): sichtbares Vertrauenssignal statt unsichtbarem Kommentar */
 .beleg {
   font-size: 0.72rem; padding: 0.05rem 0.4rem; border-radius: 5px; margin-left: 0.15rem;

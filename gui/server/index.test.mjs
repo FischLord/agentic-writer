@@ -45,6 +45,8 @@ fs.writeFileSync(path.join(cslOrdner, 'apa.csl'), '<style><info><title>APA Style
 const config = await import('./config.mjs')
 const { istErlaubteHerkunft, erlaubteOrigins, istUnterhalb, istReserviertesZiel, PORT } = config
 const { erstelleServer, leseBody, warneBeiApiKey } = await import('./index.mjs')
+const { engine } = await import('./engine.mjs')
+const runs = await import('./runs.mjs')
 
 // ---------------------------------------------------------------- reine Helfer (Unit)
 
@@ -411,6 +413,42 @@ test('GET /api/token-historie mit fremdem Host -> 403 (auch diese Leseroute ist 
   assert.equal(r.status, 403)
 })
 
+// ---------------------------------------------------------------- Quellen-Vorschläge (OpenAlex)
+
+test('GET /api/quellen-vorschlaege: leerer Suchtext liefert leere Liste', async () => {
+  const r = await fetch(`${basis}/api/quellen-vorschlaege?q=`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.deepEqual(j.treffer, [])
+})
+
+test('GET /api/quellen-vorschlaege gibt aufbereitete Treffer der (gemockten) OpenAlex-Antwort zurueck', async () => {
+  const urspruenglichesFetch = global.fetch
+  // NUR den ausgehenden Aufruf an OpenAlex mocken -- fetch ist ein einziges globales Objekt, auch
+  // der eigene Testaufruf gegen den lokalen Server laeuft darueber und muss unangetastet bleiben.
+  global.fetch = async (url, ...rest) => {
+    if (String(url).includes('api.openalex.org')) {
+      return { ok: true, json: async () => ({ results: [{ title: 'Testtreffer', publication_year: 2021 }] }) }
+    }
+    return urspruenglichesFetch(url, ...rest)
+  }
+  try {
+    const r = await fetch(`${basis}/api/quellen-vorschlaege?q=Klassenrat`, { headers: { origin: eigenerOrigin } })
+    assert.equal(r.status, 200)
+    const j = await r.json()
+    assert.equal(j.treffer.length, 1)
+    assert.equal(j.treffer[0].titel, 'Testtreffer')
+    assert.equal(j.treffer[0].jahr, 2021)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('GET /api/quellen-vorschlaege mit fremdem Host -> 403 (auch diese Leseroute ist gezaeunt)', async () => {
+  const r = await rohAnfrage({ pfad: '/api/quellen-vorschlaege?q=egal', headers: { host: 'evil.example' } })
+  assert.equal(r.status, 403)
+})
+
 // ---------------------------------------------------------------- CSL-Stil suchen/uebernehmen
 
 test('GET /api/csl-suche findet die Fixture-Datei ueber den Titel', async () => {
@@ -438,4 +476,42 @@ test('POST /api/csl-uebernehmen mit unbekanntem Dateinamen -> 400, kein Pfad-Aus
     body: JSON.stringify({ dateiname: '../../../etc/passwd' }),
   })
   assert.equal(r.status, 400)
+})
+
+// ---------------------------------------------------------------- CSL-Automatik nach /vorgaben
+
+const stilPfad = path.join(repo, 'projekt', 'build', 'stil.csl')
+
+test('CSL-Automatik: erfolgreicher vorgaben-Lauf mit eindeutiger Empfehlung befuellt stil.csl automatisch', async () => {
+  fs.rmSync(stilPfad, { force: true })
+  fs.writeFileSync(
+    path.join(repo, 'projekt', 'vorgaben.md'),
+    `# vorgaben.md\n\n## Zitation\n\n- Zitiersystem: **APA 7**.\n- Gewählte CSL-Datei: \`apa.csl\`\n\n## Umfang\n\n- Gesamtumfang: 30 Seiten Fliesstext, genug Substanz fuer istAusgefuellt().\n`,
+    'utf8',
+  )
+  const run = await runs.erstelleRun({ art: 'vorgaben', titel: 'Hochschul-Vorgaben einlesen' })
+  engine.emit('ereignis', run.id, { art: 'lauf_ende', zustand: 'FERTIG' })
+  await new Promise((r) => setTimeout(r, 50)) // Listener ist async
+
+  assert.ok(fs.existsSync(stilPfad), 'stil.csl muss automatisch angelegt werden')
+  assert.equal(fs.readFileSync(stilPfad, 'utf8'), fs.readFileSync(path.join(cslOrdner, 'apa.csl'), 'utf8'))
+})
+
+test('CSL-Automatik: eine bereits vorhandene stil.csl wird nie ueberschrieben', async () => {
+  fs.mkdirSync(path.dirname(stilPfad), { recursive: true })
+  fs.writeFileSync(stilPfad, 'MANUELL GEWAEHLTER INHALT', 'utf8')
+  const run = await runs.erstelleRun({ art: 'vorgaben', titel: 'x' })
+  engine.emit('ereignis', run.id, { art: 'lauf_ende', zustand: 'FERTIG' })
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.equal(fs.readFileSync(stilPfad, 'utf8'), 'MANUELL GEWAEHLTER INHALT')
+})
+
+test('CSL-Automatik: laeuft nur fuer art:"vorgaben", nicht fuer andere Lauf-Arten', async () => {
+  fs.rmSync(stilPfad, { force: true })
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'x', kapitel: 1 })
+  engine.emit('ereignis', run.id, { art: 'lauf_ende', zustand: 'FERTIG' })
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.equal(fs.existsSync(stilPfad), false)
 })

@@ -680,14 +680,66 @@ test('Diskrepanz-Banner: Entscheidung aus einem Dokument zeigt "Datei ansehen" s
 
     const zeile = dom.querySelector('.abgleich-zeile.entscheidung')
     assert.ok(zeile, 'Entscheidungs-Zeile muss im Banner erscheinen')
-    const btn = zeile.querySelector('.tat')
-    assert.equal(btn.textContent, 'Datei ansehen')
+    const btn = [...zeile.querySelectorAll('.tat')].find((b) => b.textContent === 'Datei ansehen')
+    assert.ok(btn)
     btn.click()
     await new Promise((r) => setTimeout(r, 0))
     assert.match(angefragterPfad, /vorgaben\.md/)
   } finally {
     global.fetch = urspruenglichesFetch
   }
+})
+
+// Regressionstest (Nutzer-Befund): "sehr viele Entscheidung-noetig-Fenster, keine Ahnung wo ich was
+// entscheiden kann" -- bisher gab es fuer eine offene Rueckfrage nur "Datei ansehen" (read-only).
+test('Diskrepanz-Banner: "Klären" beantwortet eine offene Rückfrage direkt im Banner', async () => {
+  const urspruenglichesFetch = global.fetch
+  let gesendeterBody = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/aktion')) {
+      gesendeterBody = JSON.parse(opt.body)
+      return { ok: true, json: async () => ({ ok: true, run: { id: 'r', titel: 'Vorgaben-Frage klären' } }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.abgleich = [{ art: 'entscheidung', text: 'Zitierstil final: DGPs oder APA 7?', pfad: 'projekt/vorgaben.md' }]
+    speise({ projekt: p, runs: [] })
+
+    const zeile = dom.querySelector('.abgleich-zeile.entscheidung')
+    const klaerenBtn = [...zeile.querySelectorAll('.tat')].find((b) => b.textContent === 'Klären')
+    assert.ok(klaerenBtn, 'Klären-Knopf muss neben Datei ansehen erscheinen')
+    klaerenBtn.click()
+
+    const feld = zeile.querySelector('.klaerung-eingabe')
+    assert.ok(feld, 'Antwortformular muss aufklappen')
+    feld.value = 'APA 7, bitte.'
+    const absenden = [...zeile.querySelectorAll('.klaerung-knoepfe button')].find((b) => b.textContent === 'Absenden')
+    absenden.click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.equal(gesendeterBody.was, 'vorgaben-klaeren')
+    assert.equal(gesendeterBody.frage, 'Zitierstil final: DGPs oder APA 7?')
+    assert.equal(gesendeterBody.antwort, 'APA 7, bitte.')
+    assert.equal(zeile.querySelector('.klaerung-form'), null, 'Formular schliesst nach dem Absenden')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('Diskrepanz-Banner: "Abbrechen" schliesst das Antwortformular ohne zu senden', () => {
+  const p = leererProjekt()
+  p.abgleich = [{ art: 'entscheidung', text: 'Offene Frage X', pfad: 'projekt/vorgaben.md' }]
+  speise({ projekt: p, runs: [] })
+
+  const zeile = dom.querySelector('.abgleich-zeile.entscheidung')
+  const klaerenBtn = [...zeile.querySelectorAll('.tat')].find((b) => b.textContent === 'Klären')
+  klaerenBtn.click()
+  assert.ok(zeile.querySelector('.klaerung-form'))
+  const abbrechen = [...zeile.querySelectorAll('.klaerung-knoepfe button')].find((b) => b.textContent === 'Abbrechen')
+  abbrechen.click()
+  assert.equal(zeile.querySelector('.klaerung-form'), null)
 })
 
 // Regressionstest zu einem Testlauf-Befund: Stilprofil ist laut CLAUDE.md kein Tor
@@ -837,6 +889,16 @@ test('Live-Verlauf: Markdown in Agententext wird gerendert statt als Rohtext gez
   assert.ok(zeile, 'Text-Zeile muss erscheinen')
   assert.ok(zeile.innerHTML.includes('<strong>Mueller (2020)</strong>'), 'Markdown-Fett muss gerendert werden')
   assert.ok(!zeile.textContent.includes('**'), 'keine rohen Markdown-Sternchen mehr im sichtbaren Text')
+})
+
+test('Live-Verlauf: Gedankenstriche im Agententext werden aus der Anzeige entfernt', () => {
+  const p = leererProjekt()
+  const run = { id: 'run_dash', titel: 'Kapitel 3', zustand: 'LAEUFT', tor: null, torFrage: null }
+  speise({ projekt: p, runs: [run] })
+  laufEreignis({ art: 'text', runId: 'run_dash', text: 'Ergebnis — wie erwartet — vollstaendig.' })
+  const zeile = [...dom.querySelectorAll('.v-text')].find((z) => z.textContent.includes('vollstaendig'))
+  assert.ok(zeile)
+  assert.ok(!zeile.textContent.includes('—'), 'kein Gedankenstrich mehr im sichtbaren Live-Verlauf')
 })
 
 // Regressionstest (Testlauf-Befund): die "Ansehen"-Dokumentenansicht zeigte .md-Dateien 1:1 als
@@ -1093,6 +1155,58 @@ test('Token-Statistik-Popover: Klick oeffnet Historie-Aufschluesselung, Klick au
     // Klick ausserhalb schliesst das Popover wieder.
     dom.getElementById('kopf-phase').dispatchEvent(new window.Event('click', { bubbles: true }))
     assert.equal(pop.hidden, true)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest: OpenAlex-Quellenvorschläge (reine Vorschlagsschicht, Grundgesetz 3 bleibt
+// unangetastet -- kein "Übernehmen"-Knopf, nur externe Links zum manuellen Sichten/Herunterladen).
+test('Quellen-Vorschläge: Knopf öffnet Overlay, Suche (debounced) zeigt Treffer mit externen Links', async () => {
+  const urspruenglichesFetch = global.fetch
+  let angefragt = null
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/quellen-vorschlaege')) {
+      angefragt = String(pfad)
+      return {
+        ok: true,
+        json: async () => ({
+          treffer: [
+            {
+              titel: 'Klassenrat in der Grundschule',
+              autoren: ['A. Müller'],
+              jahr: 2019,
+              abstract: 'Ein Abstract zur Wirkung des Klassenrats.',
+              oaPdfUrl: 'https://example.org/x.pdf',
+              landingUrl: 'https://openalex.org/W123',
+            },
+          ],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    dom.getElementById('vorschlaege-oeffnen').click()
+    assert.equal(dom.getElementById('vorschlaege-overlay').hidden, false)
+
+    dom.getElementById('vorschlaege-suche').value = 'Klassenrat'
+    dom.getElementById('vorschlaege-suche').dispatchEvent(new window.Event('input'))
+    await new Promise((r) => setTimeout(r, 350)) // Debounce (300ms) abwarten
+
+    assert.match(angefragt, /q=Klassenrat/)
+    const zeile = dom.querySelector('.vorschlaege-zeile')
+    assert.ok(zeile, 'Treffer-Zeile muss erscheinen')
+    assert.match(zeile.textContent, /Klassenrat in der Grundschule/)
+    assert.match(zeile.textContent, /A\. Müller/)
+
+    const links = [...zeile.querySelectorAll('a')]
+    assert.ok(!zeile.querySelector('button:not(.icon-knopf)'), 'kein Uebernehmen-Knopf -- reine Vorschlagsschicht')
+    const pdfLink = links.find((a) => a.textContent === 'PDF öffnen')
+    assert.ok(pdfLink)
+    assert.equal(pdfLink.target, '_blank')
+    assert.match(pdfLink.rel, /noopener/)
   } finally {
     global.fetch = urspruenglichesFetch
   }
