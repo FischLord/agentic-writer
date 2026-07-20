@@ -174,12 +174,79 @@ function checkboxen(block) {
 }
 
 /** Markdown-Auszeichnung entfernen, damit die Oberflaeche Klartext zeigt. */
-function klartext(s) {
+export function klartext(s) {
   return s
     .replace(/\*\*/g, '')
     .replace(/`/g, '')
     .replace(/^_+|_+$/g, '')
     .trim()
+}
+
+// ---------------------------------------------------------------- OFFEN-Markierungen
+
+/**
+ * Gruppiert ein Markdown-Dokument in Listenbloecke: eine Zeile, die bei Spalte 0 mit "- " beginnt,
+ * plus alle nachfolgenden eingerueckten/leeren Zeilen (Unterpunkte, Zeilenumbrueche derselben
+ * Aussage), bis der naechste Top-Level-Bindestrich oder eine nicht eingerueckte Zeile (Ueberschrift,
+ * Zitatblock) den Block beendet. So bleibt ein mehrzeiliger Listenpunkt EINE Einheit statt an jedem
+ * Zeilenumbruch zu zerreissen (ein simples Split an Leerzeilen versagt hier: vorgaben.md reiht seine
+ * Listenpunkte ohne Leerzeile aneinander).
+ */
+function listenbloecke(md) {
+  const bloecke = []
+  let aktuell = null
+  for (const zeile of md.split('\n')) {
+    if (/^- /.test(zeile)) {
+      if (aktuell) bloecke.push(aktuell)
+      aktuell = [zeile]
+    } else if (aktuell && (zeile.startsWith(' ') || zeile.trim() === '')) {
+      aktuell.push(zeile)
+    } else {
+      if (aktuell) bloecke.push(aktuell)
+      aktuell = null
+    }
+  }
+  if (aktuell) bloecke.push(aktuell)
+  return bloecke.map((b) => b.join('\n'))
+}
+
+const OFFEN_MARKER_RE = /\*\*OFFEN\b[^*\n]*\*\*/i
+
+/**
+ * Findet vom Menschen zu entscheidende Punkte, die in einem generierten Dokument als
+ * "**OFFEN ...**" markiert sind — die Konvention, die /vorgaben fuer Luecken nutzt, die der
+ * Leitfaden nicht regelt (siehe CLAUDE.md, Zitations-Gesetz). Bewusst nicht an eine bestimmte
+ * Formulierung gebunden (nur an das fette "OFFEN"), damit es unabhaengig vom konkreten Wortlaut
+ * einer Hochschule bleibt (Portabilitaet, Grundgesetz 7). Ohne diese Sichtbarkeit blieben offene
+ * Rueckfragen im Dokument fuer eine Laiin unsichtbar, ausser sie liest die Datei selbst.
+ */
+export function findeOffenePunkte(md) {
+  if (!md) return []
+  const out = []
+  for (const block of listenbloecke(md)) {
+    if (!OFFEN_MARKER_RE.test(block)) continue
+    const einzeilig = block
+      .split('\n')
+      .map((z) => z.trim())
+      .join(' ')
+      .replace(/^-\s*/, '')
+      .replace(/\s{2,}/g, ' ')
+    let text = klartext(einzeilig)
+    if (text.length > 300) text = text.slice(0, 297).trim() + '…'
+    if (text) out.push(text)
+  }
+  return out
+}
+
+/**
+ * Erste in vorgaben.md genannte .csl-Dateibezeichnung — /vorgaben nennt die empfohlene CSL-Datei
+ * vor etwaigen Alternativen (siehe SKILL.md). Nur ein Vorschlag fuers Setup-Checklisten-Feld, keine
+ * Bindung: die eigentliche Wahl bleibt ein offener Punkt (siehe findeOffenePunkte).
+ */
+export function findeCslEmpfehlung(md) {
+  if (!md) return null
+  const m = /([\w-]+\.csl)\b/i.exec(md || '')
+  return m ? m[1] : null
 }
 
 /**
@@ -746,7 +813,7 @@ export async function readSetup() {
  * Antwort auf "status.md kann luegen": nicht heimlich korrigieren, sondern sichtbar machen.
  */
 export async function readAll() {
-  const [status, quellen, claims, kapitelDateien, gliederung, reviews, plaene, builds, setup] =
+  const [status, quellen, claims, kapitelDateien, gliederung, reviews, plaene, builds, setup, vorgabenMd] =
     await Promise.all([
       readStatus(),
       readQuellen(),
@@ -757,9 +824,17 @@ export async function readAll() {
       readArgumentationsplaene(),
       readBuilds(),
       readSetup(),
+      readText(PATHS.vorgaben),
     ])
 
   const abgleich = []
+
+  // Offene Rueckfragen aus vorgaben.md sichtbar machen (sonst nur per Dateisystem-Ausflug lesbar,
+  // s. findeOffenePunkte) -- eigene Art "entscheidung", damit die Oberflaeche sie von echten
+  // Diskrepanzen (status.md vs. Dateisystem) unterscheiden kann.
+  for (const text of findeOffenePunkte(vorgabenMd)) {
+    abgleich.push({ art: 'entscheidung', text, pfad: rel(PATHS.vorgaben) })
+  }
 
   for (const w of status.warnungen) abgleich.push({ art: 'lesefehler', text: w })
 
@@ -823,6 +898,7 @@ export async function readAll() {
     builds,
     setup,
     abgleich,
+    cslEmpfehlung: findeCslEmpfehlung(vorgabenMd),
     projektPfad: rel(PROJEKT),
   }
 }

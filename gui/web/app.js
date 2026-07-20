@@ -31,6 +31,11 @@ let ws = null
 // Live-Broadcast idempotent, unabhaengig von der Reihenfolge, in der sie eintreffen.
 let letzteSeq = -1
 let letzteSeqRunId = null
+// Nur direkt nach einem (Re-)Connect true, bis das erste Live-Signal (lauf-Ereignis oder
+// verlauf-historie) dieser Verbindung eintraf. Unterscheidet "wir haben den vorigen Lauf luecken-
+// los live verfolgt" von "wir sind gerade erst (wieder) verbunden und wissen es nicht" -- siehe
+// die Cleanup-Regel im 'zustand'-Handler unten.
+let frischNachVerbindungsaufbau = true
 function verbinde() {
   ws = new WebSocket(`ws://${location.host}/ws`)
   ws.onopen = () => {
@@ -40,6 +45,7 @@ function verbinde() {
     // wuerde ein neuer Lauf mit seq ab 1 gegen einen alten Hochwasserstand geprueft und verworfen.
     letzteSeq = -1
     letzteSeqRunId = null
+    frischNachVerbindungsaufbau = true
   }
   ws.onclose = () => {
     $('verbindung').hidden = false
@@ -58,13 +64,23 @@ function verbinde() {
         const nochAktiv = zustand.runs.some(
           (r) => r.id === vorherigerRunId && (r.zustand === 'LAEUFT' || r.zustand === 'WARTET_AUF_TOR'),
         )
-        if (!nochAktiv) {
+        // NUR raeumen, wenn wir seit dem letzten (Re-)Connect noch KEIN Live-Signal fuer den vorigen
+        // Lauf gesehen haben (frischNachVerbindungsaufbau) -- sonst kam sein Ende gerade eben live
+        // ueber den 'lauf'-Kanal an (inkl. der fertigen "Schritt fertig"-Zeile), und dieser
+        // zustand-Broadcast ist nur die Bestaetigung, keine Luecke. Ohne diese Unterscheidung blitzt
+        // ein normal (durchgehend verbunden) beendeter Lauf nur kurz auf und wird sofort wieder
+        // geleert, sobald der Server nach jedem Laufende ohnehin einen 'zustand'-Broadcast schickt
+        // (Testlauf-Befund: "Endscreen blitzt nur kurz auf").
+        if (!nochAktiv && frischNachVerbindungsaufbau) {
           verlaufPuffer.length = 0
           $('verlauf').innerHTML = ''
           renderBuehne()
         }
       }
     } else if (m.kanal === 'lauf') {
+      // Ein Live-Ereignis traf ein -- ab jetzt gilt der aktuell verfolgte Lauf als luecken- los
+      // beobachtet, bis zum naechsten (Re-)Connect (s. frischNachVerbindungsaufbau oben).
+      frischNachVerbindungsaufbau = false
       // Gehoert das Ereignis zu einer ANDEREN runId als der zuletzt verfolgten, ist der
       // Hochwasserstand letzteSeq der eines fremden (vermutlich vorigen) Laufs -- zuruecksetzen,
       // bevor die Dedup-Pruefung greift. seq faengt pro Lauf wieder bei 1 an.
@@ -89,6 +105,7 @@ function verbinde() {
       $('verlauf').innerHTML = ''
       letzteSeq = -1
       letzteSeqRunId = m.runId != null ? m.runId : null
+      frischNachVerbindungsaufbau = false
       for (const ev of m.ereignisse) {
         if (typeof ev.seq === 'number' && ev.seq > letzteSeq) letzteSeq = ev.seq
         verarbeiteLaufEreignis({ ...ev, kanal: 'lauf', runId: m.runId })
@@ -120,11 +137,34 @@ function renderAlles() {
   renderAbgleich(p.abgleich)
   renderNaechsterSchritt(p)
   renderTore(p.status.tore)
-  renderSetup(p.setup, p.status)
+  renderSetup(p.setup, p.status, p.cslEmpfehlung)
   renderKapitel(p)
   renderQuellen(p.quellen)
-  renderDokumente(p.builds)
+  renderDokumente(p)
   renderBuehne()
+  renderLaufAnzeige()
+}
+
+/**
+ * Durchgaengig sichtbarer "laeuft gerade"-Hinweis im Kopf (sticky) -- der bisherige einzige Hinweis
+ * stand nur im Fliesstext der Naechster-Schritt-Karte und war leicht zu uebersehen (Testlauf-
+ * Befund). Zeigt auch optimistisch "wird gestartet", solange ein Klick auf einen Aktions-Knopf noch
+ * auf die Server-/WS-Bestaetigung wartet (behebt zugleich das fehlende Sofort-Feedback beim Klick).
+ */
+function renderLaufAnzeige() {
+  const box = $('lauf-anzeige')
+  const text = $('lauf-anzeige-text')
+  if (aktiverRun) {
+    box.hidden = false
+    text.textContent = aktiverRun.zustand === 'WARTET_AUF_TOR'
+      ? `wartet: „${aktiverRun.titel}"`
+      : `läuft: „${aktiverRun.titel}"`
+  } else if (aktionLaeuft) {
+    box.hidden = false
+    text.textContent = 'wird gestartet …'
+  } else {
+    box.hidden = true
+  }
 }
 
 function renderKopf(p) {
@@ -146,7 +186,7 @@ function renderAbgleich(abgleich) {
     return
   }
   box.hidden = false
-  const marken = { fehler: '⚠ Problem', warnung: '⚠ Achtung', hinweis: 'ℹ Hinweis', lesefehler: 'ℹ Hinweis' }
+  const marken = { fehler: '⚠ Problem', warnung: '⚠ Achtung', hinweis: 'ℹ Hinweis', lesefehler: 'ℹ Hinweis', entscheidung: '● Entscheidung nötig' }
   for (const a of abgleich) {
     const z = el('div', `abgleich-zeile ${a.art}`)
     z.append(el('span', 'marke', marken[a.art] || 'ℹ'))
@@ -155,6 +195,12 @@ function renderAbgleich(abgleich) {
     if (a.aktion) {
       const btn = el('button', 'tat', 'Jetzt sichten')
       btn.onclick = () => aktion({ was: a.aktion })
+      z.append(btn)
+    } else if (a.pfad) {
+      // Offene Rueckfrage aus einem Dokument (z.B. vorgaben.md, s. findeOffenePunkte serverseitig):
+      // kein Server-Auftrag zum Ausloesen, nur die Datei zum Nachlesen.
+      const btn = el('button', 'tat', 'Datei ansehen')
+      btn.onclick = () => zeigeDatei(a.pfad, a.text)
       z.append(btn)
     }
     box.append(z)
@@ -182,7 +228,7 @@ function renderNaechsterSchritt(p) {
   const tore = Object.fromEntries(p.status.tore.map((t) => [t.nummer, t.freigegeben]))
   let empf = null
 
-  if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch, dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt' } }
+  if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch, dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
   else if (!s.stilprofil && !(s.stilreferenzen || []).length) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', upload: { kind: 'stilreferenz', text: 'Eigene Texte hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
   else if (!s.stilprofil) empf = { text: 'Deine Texte liegen bereit. Jetzt kann ich dein Stilprofil erstellen.', was: 'stilprofil', label: 'Stilprofil erstellen' }
   else if (!tore[1]) empf = { text: 'Als Erstes: deine Forschungsfrage. Erst die Frage, dann die Struktur.', was: 'forschungsfrage', label: 'Forschungsfrage beginnen', overlay: 'thema' }
@@ -213,6 +259,18 @@ function renderNaechsterSchritt(p) {
       aktion({ was: empf.was, nummer: empf.nummer })
     }
     knopfBox.append(btn)
+  }
+
+  // Stilprofil ist laut CLAUDE.md kein Tor (starteForschungsfrage() haengt serverseitig nicht davon
+  // ab) -- im Cockpit aber faktisch erzwungen, weil dies die einzige Stelle ist, die das
+  // Forschungsfrage-Overlay oeffnet. Ein Ausweg direkt hier, statt den Zwang ganz aufzuheben: wer
+  // (noch) keine eigenen Textproben hat, kommt trotzdem weiter und kann das Stilprofil ueber die
+  // Einrichtung-Karte jederzeit nachholen.
+  const stilNochOffen = empf.was === 'stilprofil' || (empf.upload && empf.upload.kind === 'stilreferenz')
+  if (stilNochOffen) {
+    const ueberspringen = el('button', 'knopf knopf-still', 'Überspringen, später nachholen')
+    ueberspringen.onclick = () => oeffneThema()
+    knopfBox.append(ueberspringen)
   }
 }
 
@@ -260,7 +318,7 @@ function uploadKnopf(text, kind, accept, { multiple = false } = {}) {
   return label
 }
 
-function renderSetup(setup, status) {
+function renderSetup(setup, status, cslEmpfehlung) {
   const ul = $('setup')
   ul.innerHTML = ''
   // Reihenfolge = Abhaengigkeit: erst Leitfaden hochladen, dann einlesen; erst Textproben, dann Profil.
@@ -269,7 +327,7 @@ function renderSetup(setup, status) {
       key: 'vorgaben',
       text: 'Hochschul-Vorgaben eingelesen',
       // Zwei Schritte an einem Punkt: Leitfaden hochladen, dann einlesen.
-      upload: { kind: 'leitfaden', text: '+ Leitfaden', accept: '.pdf,.docx,.md,.txt,.odt' },
+      upload: { kind: 'leitfaden', text: '+ Leitfaden', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true },
       was: 'vorgaben',
       label: 'Einlesen',
     },
@@ -281,7 +339,14 @@ function renderSetup(setup, status) {
       was: 'stilprofil',
       label: 'Erstellen',
     },
-    { key: 'csl', text: 'Zitierstil (CSL) hinterlegt', upload: { kind: 'csl', text: '+ CSL-Datei', accept: '.csl' } },
+    {
+      key: 'csl',
+      text: 'Zitierstil (CSL) hinterlegt',
+      // Aus vorgaben.md ausgelesene Empfehlung anzeigen (falls vorhanden), statt den Nutzer die
+      // eigene Angabe des Systems selbst wiederfinden zu lassen (Testlauf-Befund).
+      hinweis: cslEmpfehlung ? `Empfehlung aus vorgaben.md: ${cslEmpfehlung}` : null,
+      upload: { kind: 'csl', text: '+ CSL-Datei', accept: '.csl' },
+    },
     { key: 'referenceDocx', text: 'Word-Vorlage (optional, Hochschul-Look)', optional: true, upload: { kind: 'referenz', text: '+ Word-Vorlage', accept: '.docx' } },
   ]
   // Optionale Punkte (Word-Vorlage) zaehlen nicht zur Vollstaendigkeit.
@@ -300,6 +365,10 @@ function renderSetup(setup, status) {
       const n = (setup[p.upload.zaehler] || []).length
       if (n) info.append(el('div', 'kapitel-meta', `${n} abgelegt`))
       else if (p.hinweis) info.append(el('div', 'kapitel-meta', p.hinweis))
+    } else if (!erledigt && p.hinweis) {
+      // Punkte ohne Datei-Zaehler (z.B. CSL) hatten bisher NIE einen Hinweis gezeigt, weil er an
+      // die Zaehler-Bedingung oben gekoppelt war.
+      info.append(el('div', 'kapitel-meta', p.hinweis))
     }
     li.append(info)
     if (!erledigt) {
@@ -443,9 +512,30 @@ function renderQuellen(q) {
   }
 }
 
-function renderDokumente(builds) {
+// Grunddokumente der Arbeit -- dauerhaft abrufbar, nicht nur waehrend der kurzen Tor-Box-Anzeige
+// (Testlauf-Befund: "Vorgaben einlesen" ist gar kein Tor und bekam nie einen Ansehen-Link, und die
+// Tor-eigenen Links verschwinden mit der Tor-Entscheidung). dokumenteFuerTor() deckt weiterhin die
+// lauf-/tor-spezifischen Dokumente ab (Plan, Reviews); hier stehen die immer gueltigen Grunddaten.
+const GRUNDDOKUMENTE = [
+  { key: 'vorgaben', label: 'Vorgaben', pfad: 'projekt/vorgaben.md' },
+  { key: 'stilprofil', label: 'Stilprofil', pfad: 'projekt/stilprofil.md' },
+  { key: 'forschungsfrage', label: 'Forschungsfrage', pfad: 'projekt/planning/forschungsfrage.md' },
+  { key: 'gliederung', label: 'Gliederung', pfad: 'projekt/outline/gliederung.md' },
+]
+
+function renderDokumente(p) {
   const box = $('dokumente-liste')
   box.innerHTML = ''
+  for (const d of GRUNDDOKUMENTE) {
+    if (!p.setup[d.key]) continue
+    const z = el('div', 'dok-zeile')
+    z.append(el('span', null, d.label))
+    const btn = el('button', 'tat', 'Ansehen')
+    btn.onclick = () => zeigeDatei(d.pfad, d.label)
+    z.append(btn)
+    box.append(z)
+  }
+  const builds = p.builds
   if (!builds.length) {
     box.append(el('p', 'kapitel-meta', 'Noch kein Word-Dokument. Mit „Vorschau" erzeugst du eins zum Ansehen.'))
   } else {
@@ -458,7 +548,6 @@ function renderDokumente(builds) {
       box.append(z)
     }
   }
-  const p = zustand.projekt
   const kann = p.setup.vorgaben && p.kapitelDateien.length > 0
   if (kann && !aktiverRun) {
     const btn = el('button', 'knopf knopf-sekundaer', 'Vorschau erzeugen')
@@ -758,6 +847,7 @@ let aktionLaeuft = false
 async function aktion(body) {
   if (aktionLaeuft) return
   aktionLaeuft = true
+  renderLaufAnzeige() // sofortiges Feedback, noch bevor die Server-/WS-Bestaetigung eintrifft
   verlaufPuffer.length = 0
   $('verlauf').innerHTML = ''
   // Ein neuer Lauf startet -- seine seq faengt beim Server wieder bei 1 an. Den Hochwasserstand
@@ -771,6 +861,7 @@ async function aktion(body) {
     alert(e.message)
   } finally {
     aktionLaeuft = false
+    renderLaufAnzeige()
   }
 }
 

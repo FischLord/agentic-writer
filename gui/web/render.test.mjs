@@ -341,13 +341,40 @@ test('Reconnect: unvollstaendiger Verlauf eines zwischenzeitlich beendeten Laufs
   laufEreignis({ seq: 1, art: 'text', text: 'Zwischenstand-waehrend-verbunden', runId: 'run_reconnect' })
   assert.match(dom.getElementById('verlauf').textContent, /Zwischenstand-waehrend-verbunden/)
 
-  // Verbindung faellt aus, der Lauf wird in der Zwischenzeit fertig. Der naechste zustand-Broadcast
-  // (nach Reconnect) fuehrt "run_reconnect" nicht mehr als LAEUFT/WARTET_AUF_TOR.
+  // Verbindung faellt tatsaechlich aus und wird neu aufgebaut (onopen), OHNE dass in der Zwischenzeit
+  // ein Live-Ereignis fuer den (inzwischen beendeten) Lauf eintraf -- genau das unterscheidet diesen
+  // Fall vom naechsten Test (normales Laufende bei durchgehender Verbindung).
+  letzterWS.onopen()
+  // Der naechste zustand-Broadcast (nach Reconnect) fuehrt "run_reconnect" nicht mehr als
+  // LAEUFT/WARTET_AUF_TOR.
   speise({ projekt: leererProjekt(), runs: [] })
   assert.equal(dom.getElementById('buehne-titel').textContent, 'Bereit')
   assert.ok(
     !dom.getElementById('verlauf').textContent.includes('Zwischenstand-waehrend-verbunden'),
     'unvollstaendiger Alt-Verlauf darf nicht unter "Bereit" stehenbleiben',
+  )
+})
+
+// Regressionstest zu einem Testlauf-Befund (2026-07-20, "Endscreen blitzt nur kurz auf"): geht ein
+// Lauf bei DURCHGEHENDER Verbindung normal zu Ende (kein Connect-Abbruch dazwischen), darf der
+// fertige Verlauf NICHT sofort wieder verschwinden. Der Server schickt nach jedem Laufende ohnehin
+// einen 'zustand'-Broadcast (engine.on('ereignis') in index.mjs) -- die alte Cleanup-Regel im
+// 'zustand'-Handler konnte "durchgehend verbunden, live mitverfolgt" nicht von "waehrend einer
+// Verbindungstrennung beendet" unterscheiden und raeumte in BEIDEN Faellen auf.
+test('normales Laufende bei durchgehender Verbindung: der fertige Verlauf bleibt sichtbar', () => {
+  const p = leererProjekt()
+  const runs = [{ id: 'run_normal', art: 'vorgaben', titel: 'Vorgaben einlesen', zustand: 'LAEUFT', tor: null }]
+  speise({ projekt: p, runs })
+  laufEreignis({ seq: 1, art: 'ende', runId: 'run_normal', kostenUsd: 0.02, turns: 3 })
+  assert.match(dom.getElementById('verlauf').textContent, /Schritt fertig/)
+
+  // Derselbe Broadcast, den der Server bei jedem Laufende ohnehin verschickt -- OHNE dass die
+  // Verbindung zwischendurch abgebrochen war (kein onopen dazwischen).
+  speise({ projekt: p, runs: [] })
+  assert.match(
+    dom.getElementById('verlauf').textContent,
+    /Schritt fertig/,
+    'der live mitverfolgte Abschluss darf nicht sofort wieder verschwinden',
   )
 })
 
@@ -546,4 +573,108 @@ test('Diskrepanz-Banner: Aktions-Knopf nutzt die vorgeschlagene Aktion statt har
   } finally {
     global.fetch = urspruenglichesFetch
   }
+})
+
+// Regressionstest zu einem Testlauf-Befund: der Leitfaden-Upload liess nur eine Datei zu (fehlendes
+// multiple:true), obwohl /vorgaben typischerweise mehrere Leitfaden-Dokumente derselben Hochschule
+// braucht (im Testlauf: Anforderungen/Richtlinien + Zitierregeln + FAQ als getrennte PDFs).
+test('Leitfaden-Upload erlaubt mehrere Dateien (Einrichtung-Checkliste und Naechster-Schritt)', () => {
+  const p = leererProjekt() // setup.vorgaben ist false -> beide Stellen zeigen den Leitfaden-Upload
+  speise({ projekt: p, runs: [] })
+
+  const checklisteInput = dom.querySelector('#setup input[type="file"]')
+  assert.ok(checklisteInput, 'Leitfaden-Upload-Feld in der Einrichtung-Checkliste muss existieren')
+  assert.equal(checklisteInput.multiple, true)
+
+  const naechsterSchrittInput = dom.querySelector('#naechster-schritt-knopf input[type="file"]')
+  assert.ok(naechsterSchrittInput, 'Leitfaden-Upload-Feld in der Naechster-Schritt-Karte muss existieren')
+  assert.equal(naechsterSchrittInput.multiple, true)
+})
+
+// Regressionstest zu einem Testlauf-Befund: es gab keine dauerhafte Stelle, um vorgaben.md/
+// forschungsfrage.md & Co. spaeter wieder einzusehen -- die "ansehen"-Links standen nur innerhalb
+// der Tor-Box, die nach der Tor-Entscheidung sofort verschwindet, und "Vorgaben einlesen" ist gar
+// kein Tor und bekam nie so einen Link.
+test('Dokumente-Karte zeigt dauerhafte Ansehen-Links fuer Grunddokumente', async () => {
+  const urspruenglichesFetch = global.fetch
+  let angefragterPfad = null
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/datei')) angefragterPfad = String(pfad)
+    return { ok: true, json: async () => ({ text: 'Inhalt' }) }
+  }
+  try {
+    const p = leererProjekt()
+    p.setup = { ...p.setup, vorgaben: true, forschungsfrage: true }
+    speise({ projekt: p, runs: [] })
+
+    const zeilen = [...dom.querySelectorAll('#dokumente-liste .dok-zeile')]
+    assert.ok(zeilen.some((z) => z.textContent.includes('Vorgaben')), 'Vorgaben-Link muss dauerhaft erscheinen')
+    assert.ok(zeilen.some((z) => z.textContent.includes('Forschungsfrage')), 'Forschungsfrage-Link muss dauerhaft erscheinen')
+    assert.ok(!zeilen.some((z) => z.textContent.includes('Stilprofil')), 'Stilprofil-Link erscheint nur, wenn setup.stilprofil erledigt ist')
+
+    const btn = zeilen.find((z) => z.textContent.includes('Vorgaben')).querySelector('.tat')
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.match(angefragterPfad, /vorgaben\.md/)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest zu einem strukturell wichtigen Testlauf-Befund: "OFFEN — bitte bestätigen"-
+// Markierungen aus generierten Dokumenten (vorgaben.md) wurden nirgends im Cockpit angezeigt. Der
+// Server liefert sie als eigene Abgleich-Art "entscheidung" (s. findeOffenePunkte in projekt.mjs);
+// der Knopf muss die Datei zeigen, nicht (wie bei echten Diskrepanzen) eine Server-Aktion ausloesen.
+test('Diskrepanz-Banner: Entscheidung aus einem Dokument zeigt "Datei ansehen" statt Server-Aktion', async () => {
+  const urspruenglichesFetch = global.fetch
+  let angefragterPfad = null
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/datei')) angefragterPfad = String(pfad)
+    return { ok: true, json: async () => ({ text: 'Inhalt' }) }
+  }
+  try {
+    const p = leererProjekt()
+    p.abgleich = [{ art: 'entscheidung', text: 'Zitierstil final: DGPs oder APA 7?', pfad: 'projekt/vorgaben.md' }]
+    speise({ projekt: p, runs: [] })
+
+    const zeile = dom.querySelector('.abgleich-zeile.entscheidung')
+    assert.ok(zeile, 'Entscheidungs-Zeile muss im Banner erscheinen')
+    const btn = zeile.querySelector('.tat')
+    assert.equal(btn.textContent, 'Datei ansehen')
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.match(angefragterPfad, /vorgaben\.md/)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest zu einem Testlauf-Befund: Stilprofil ist laut CLAUDE.md kein Tor
+// (starteForschungsfrage() haengt serverseitig nicht davon ab), war im Cockpit aber faktisch
+// erzwungen -- die einzige Stelle, die das Forschungsfrage-Overlay oeffnet, stand hinter Vorgaben
+// -> Stilreferenzen -> Stilprofil. Wer keine eigenen Textproben verfuegbar hat, haengt sonst fest.
+test('Naechster Schritt: "Ueberspringen, später nachholen" führt trotz fehlendem Stilprofil zur Forschungsfrage', () => {
+  const p = leererProjekt()
+  p.setup = { ...p.setup, vorgaben: true, stilprofil: false, stilreferenzen: [] }
+  speise({ projekt: p, runs: [] })
+
+  const knoepfe = [...dom.querySelectorAll('#naechster-schritt-knopf button')]
+  const skip = knoepfe.find((b) => b.textContent.includes('Überspringen'))
+  assert.ok(skip, 'Ueberspringen-Knopf muss erscheinen, solange Stilprofil/-referenzen offen sind')
+
+  skip.click()
+  assert.equal(dom.getElementById('thema-overlay').hidden, false, 'Klick muss das Forschungsfrage-Overlay öffnen')
+})
+
+// Regressionstest zu einem Testlauf-Befund: der CSL-Setup-Punkt hatte weder Hinweis noch
+// Aktions-Knopf, obwohl /vorgaben die Empfehlung (Zitierstil -> CSL-Datei) bereits kennt und in
+// vorgaben.md konkret benennt. Der Nutzer musste sie selbst wiederfinden.
+test('CSL-Setup-Punkt zeigt die aus vorgaben.md ausgelesene Empfehlung', () => {
+  const p = leererProjekt()
+  p.cslEmpfehlung = 'deutsche-gesellschaft-fur-psychologie.csl'
+  speise({ projekt: p, runs: [] })
+
+  const zeile = [...dom.querySelectorAll('#setup li')].find((z) => z.textContent.includes('Zitierstil'))
+  assert.ok(zeile, 'CSL-Setup-Punkt muss existieren')
+  assert.match(zeile.textContent, /Empfehlung aus vorgaben\.md: deutsche-gesellschaft-fur-psychologie\.csl/)
 })

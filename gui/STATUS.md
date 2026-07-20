@@ -78,6 +78,38 @@ jetzt bei **153 GUI-Tests** grün. Alles visuell mit echtem Playwright-Chromium 
 Server **und** eine Wegwerf-Fixture-Kopie, hell **und** dunkel) — siehe Abschnitt 4, der Punkt
 „Visuelle Prüfung im echten Browser" ist damit nicht mehr offen.
 
+**Update (2026-07-20, die 8 zurückgestellten Testlauf-Befunde behoben):** Die in Abschnitt 6 (alte
+Fassung) gesammelten, bewusst auf „später" verschobenen Befunde aus dem echten Testlauf sind jetzt
+umgesetzt — Details siehe Git-Historie/Diff dieser Runde, hier nur die Kurzfassung:
+- **Leitfaden-Upload erlaubt mehrere Dateien** (`multiple: true` an beiden Stellen, die ihn rendern).
+- **Sofortiges Klick-Feedback + durchgängiger „läuft gerade"-Indikator**: neue Kopfzeilen-Anzeige
+  (`#lauf-anzeige`), die optimistisch schon beim Klick erscheint (noch vor der Server-/WS-Antwort)
+  und solange sichtbar bleibt, wie ein Lauf aktiv ist; der Kopf ist jetzt `position: sticky`, damit
+  sie auch bei langen Seiten (viele Kapitel) nicht wegscrollt.
+- **Dauerhafte Ansicht der Grunddokumente**: die Dokumente-Karte zeigt jetzt zusätzlich
+  Vorgaben/Stilprofil/Forschungsfrage/Gliederung mit „Ansehen"-Knopf, unabhängig von einer
+  Tor-Entscheidung (vorher nur innerhalb der kurzlebigen Tor-Box erreichbar).
+- **Root-Cause-Fix „Endscreen blitzt nur kurz auf"**: Ursache gefunden — der `zustand`-WS-Handler
+  räumte den Live-Verlauf bei JEDEM Laufende weg, nicht nur bei einem echten Verbindungsabbruch,
+  weil der Server nach jedem Laufende ohnehin einen `zustand`-Broadcast schickt. Neue Unterscheidung
+  „seit dem letzten (Re-)Connect schon ein Live-Signal gesehen?" behebt das. Per Regressionstest
+  (simulierter WS-Reconnect vs. simulierter Normalabschluss) verifiziert — **noch nicht live im
+  echten Browser nachgestellt** (der ursprüngliche Befund war ebenfalls nur live beobachtet, nicht
+  reproduziert; das steht bei Gelegenheit noch aus).
+- **„OFFEN — bitte bestätigen"-Markierungen jetzt sichtbar** (strukturell wichtigster Punkt): der
+  Server liest generierte Dokumente (aktuell `vorgaben.md`) auf `**OFFEN...**`-Markierungen aus und
+  zeigt sie als eigene Zeilen im Diskrepanz-Banner, mit Knopf zur Datei — nicht mehr nur per
+  Dateisystem-Ausflug sichtbar.
+- **Stilprofil-Zwang gelockert**: ein „Überspringen, später nachholen"-Knopf an der
+  Naechster-Schritt-Karte führt trotz fehlendem Stilprofil direkt zur Forschungsfrage (die serverseitig
+  ohnehin nie davon abhing).
+- **CSL-Empfehlung aus vorgaben.md wiederverwendet**: der CSL-Setup-Punkt zeigt jetzt die im Dokument
+  zuerst genannte `.csl`-Datei als Hinweis, statt dass der Nutzer sie selbst wiederfinden muss (nur
+  Stufe 1 der Nutzer-Idee umgesetzt; automatischer Download aus dem CSL-Repository bleibt offen).
+
+11 neue Tests (5 serverseitig für die neuen Parser, 6 clientseitig), Suite jetzt bei **164 GUI-Tests**
+grün.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)
@@ -216,6 +248,14 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
    ~10 knapp benachbarte Größen (0.72rem–0.95rem) ohne klare Stufen; im Design-Review aufgefallen,
    aber bewusst nicht selbst entschieden (kein konkretes Nutzer-Feedback dazu, anders als bei der
    Einrichtung-Symmetrie).
+6. ~~Aus dem laufenden realen Testlauf (2026-07-20), noch offen — Nutzer bewusst auf „später"
+   verschoben~~ — **erledigt, siehe Abschnitt 2, „Update (2026-07-20, die 8 zurückgestellten
+   Testlauf-Befunde behoben)".** Die Detailbeschreibungen der einzelnen 8 Befunde (Leitfaden-Upload,
+   fehlendes Klick-Feedback, fehlender Lauf-Indikator, fehlende Dokumenten-Ansicht, Endscreen-Flash,
+   unsichtbare OFFEN-Markierungen, erzwungenes Stilprofil, fehlender CSL-Schritt) stehen weiterhin in
+   der Git-Historie dieser Datei, falls die Herleitung nochmal gebraucht wird. Offen bleibt aus dieser
+   Liste nur: der Endscreen-Flash-Fix ist per Regressionstest abgesichert, aber noch nicht live im
+   echten Browser nachgestellt (s. Abschnitt 2).
 
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT

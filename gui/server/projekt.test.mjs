@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseCsv, leseUrteil, findeArgumentationsplanDatei } from './projekt.mjs'
+import { parseCsv, leseUrteil, findeArgumentationsplanDatei, findeOffenePunkte, findeCslEmpfehlung } from './projekt.mjs'
 
 test('parseCsv: einfache Zeile', () => {
   const { header, rows } = parseCsv('a,b,c\n1,2,3')
@@ -133,4 +133,47 @@ test('findeArgumentationsplanDatei: findet gepaddeten Plan (kapitel-01.md)', () 
 test('findeArgumentationsplanDatei: VORLAGE wird ignoriert, fehlender Plan -> undefined', () => {
   assert.equal(findeArgumentationsplanDatei(['VORLAGE-kapitel-00.md'], 0), undefined)
   assert.equal(findeArgumentationsplanDatei(['kapitel-2.md'], 1), undefined)
+})
+
+// Regression (Testlauf-Befund): "OFFEN — bitte bestätigen"-Markierungen aus vorgaben.md wurden im
+// Cockpit nirgends angezeigt. Getestet gegen einen Ausschnitt im echten Format des Repos: Bullets
+// OHNE Leerzeile dazwischen (ein simples Split an Leerzeilen wuerde die ganze Sektion zu einem
+// einzigen unlesbaren Klumpen zusammenziehen).
+test('findeOffenePunkte: findet mehrere OFFEN-markierte Listenpunkte im echten vorgaben.md-Format', () => {
+  const md =
+    '## Zitation\n\n' +
+    '- Zitiersystem: **Autor-Jahr-System nach DGPs / APA** (deutschsprachig).\n' +
+    '- **OFFEN — bitte bestätigen:** endgültige Wahl **DGPs** oder **APA 7**. Empfehlung: **DGPs**.\n' +
+    '  → Danach CSL festlegen:\n' +
+    '  - bei DGPs: `deutsche-gesellschaft-fur-psychologie.csl`\n' +
+    '  - bei APA 7: `apa.csl`\n' +
+    '- Gewählte CSL-Datei: **OFFEN** → nach Entscheidung herunterladen und ablegen.\n' +
+    '- Quellenverzeichnis-Titel: **Literaturverzeichnis**\n\n' +
+    '## Form\n\n' +
+    '- Schriftart: Times New Roman\n'
+  const punkte = findeOffenePunkte(md)
+  assert.equal(punkte.length, 2)
+  assert.match(punkte[0], /DGPs.*APA 7/s)
+  assert.match(punkte[1], /Gewählte CSL-Datei/)
+  // Markdown-Auszeichnung entfernt, Datei bleibt lesbar
+  assert.ok(!punkte[0].includes('**'))
+})
+
+test('findeOffenePunkte: kein Marker -> leere Liste', () => {
+  assert.deepEqual(findeOffenePunkte('## Form\n\n- Schriftart: Times New Roman\n'), [])
+})
+
+test('findeOffenePunkte: leeres/fehlendes Dokument -> leere Liste', () => {
+  assert.deepEqual(findeOffenePunkte(''), [])
+  assert.deepEqual(findeOffenePunkte(null), [])
+})
+
+test('findeCslEmpfehlung: erste genannte .csl-Datei', () => {
+  const md = 'bei DGPs: `deutsche-gesellschaft-fur-psychologie.csl`\nbei APA 7: `apa.csl`'
+  assert.equal(findeCslEmpfehlung(md), 'deutsche-gesellschaft-fur-psychologie.csl')
+})
+
+test('findeCslEmpfehlung: keine .csl-Datei genannt -> null', () => {
+  assert.equal(findeCslEmpfehlung('Zitiersystem: TBD'), null)
+  assert.equal(findeCslEmpfehlung(''), null)
 })
