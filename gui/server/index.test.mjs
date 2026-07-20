@@ -31,9 +31,16 @@ const repo = path.join(tmp, 'repo')
 process.env.GUI_STATE_DIR = path.join(tmp, 'state')
 process.env.AGENTIC_WRITER_REPO = repo
 process.env.GUI_MAX_UPLOAD = '2000' // 2 KB: der Limit-Pfad ist ohne 100-MB-Datei testbar
+// Eigener, isolierter CSL-Stil-Index statt des echten (evtl. auf dieser Maschine geklonten)
+// citation-style-language/styles-Ordners -- die Route-Tests sollen unabhaengig vom Host lauffaehig
+// und deterministisch sein.
+const cslOrdner = path.join(tmp, 'csl-styles')
+process.env.CSL_STYLES_REPO = cslOrdner
 
 fs.mkdirSync(path.join(repo, 'projekt'), { recursive: true })
 fs.mkdirSync(process.env.GUI_STATE_DIR, { recursive: true })
+fs.mkdirSync(cslOrdner, { recursive: true })
+fs.writeFileSync(path.join(cslOrdner, 'apa.csl'), '<style><info><title>APA Style 7th edition</title></info></style>', 'utf8')
 
 const config = await import('./config.mjs')
 const { istErlaubteHerkunft, erlaubteOrigins, istUnterhalb, istReserviertesZiel, PORT } = config
@@ -374,4 +381,61 @@ test('OPTIONS-Preflight wird NICHT CORS-freundlich beantwortet (403, keine ACAO-
   assert.equal(r.status, 403)
   assert.equal(r.headers.get('access-control-allow-origin'), null)
   assert.equal(r.headers.get('access-control-allow-methods'), null)
+})
+
+// ---------------------------------------------------------------- /api/verlauf (Neustart-Haertung)
+
+test('GET /api/verlauf: unbekannte runId liefert leere Liste, kein Fehler', async () => {
+  const r = await fetch(`${basis}/api/verlauf?runId=run_gibtsnicht`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.deepEqual(j.ereignisse, [])
+})
+
+test('GET /api/verlauf mit fremdem Host -> 403 (auch diese Leseroute ist gezaeunt)', async () => {
+  const r = await rohAnfrage({ pfad: '/api/verlauf?runId=egal', headers: { host: 'evil.example' } })
+  assert.equal(r.status, 403)
+})
+
+// ---------------------------------------------------------------- Token-Historie
+
+test('GET /api/token-historie: leere Historie liefert leere Liste, kein Fehler', async () => {
+  const r = await fetch(`${basis}/api/token-historie`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.deepEqual(j.eintraege, [])
+})
+
+test('GET /api/token-historie mit fremdem Host -> 403 (auch diese Leseroute ist gezaeunt)', async () => {
+  const r = await rohAnfrage({ pfad: '/api/token-historie', headers: { host: 'evil.example' } })
+  assert.equal(r.status, 403)
+})
+
+// ---------------------------------------------------------------- CSL-Stil suchen/uebernehmen
+
+test('GET /api/csl-suche findet die Fixture-Datei ueber den Titel', async () => {
+  const r = await fetch(`${basis}/api/csl-suche?q=APA`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.equal(j.treffer.length, 1)
+  assert.equal(j.treffer[0].dateiname, 'apa.csl')
+})
+
+test('POST /api/csl-uebernehmen kopiert die Datei nach projekt/build/stil.csl', async () => {
+  const r = await fetch(`${basis}/api/csl-uebernehmen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ dateiname: 'apa.csl' }),
+  })
+  assert.equal(r.status, 200)
+  assert.ok(fs.existsSync(path.join(repo, 'projekt', 'build', 'stil.csl')))
+})
+
+test('POST /api/csl-uebernehmen mit unbekanntem Dateinamen -> 400, kein Pfad-Ausbruch', async () => {
+  const r = await fetch(`${basis}/api/csl-uebernehmen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ dateiname: '../../../etc/passwd' }),
+  })
+  assert.equal(r.status, 400)
 })

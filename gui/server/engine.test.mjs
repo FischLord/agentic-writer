@@ -590,3 +590,38 @@ test('Finding 7 (Reconnect): Ereignisse tragen monoton steigende seq; verlaufFue
   verlauf.push({ art: 'fremd' })
   assert.equal(engine.verlaufFuer(run.id).length, vorher)
 })
+
+test('abgeschlossener Lauf vermerkt Tokens/Kosten (ueber alle Turns aufsummiert) in der Historie', async () => {
+  // Zwei Turns (Tor-Pause dazwischen): Token-Deltas und total_cost_usd muessen ueber BEIDE aufsummiert
+  // werden, nicht nur den letzten Turn widerspiegeln.
+  let turn = 0
+  const engine = new Engine(function () {
+    const istErsterTurn = turn++ === 0
+    const msgs = istErsterTurn
+      ? [initMsg(), toolMsg('Read', { file_path: 'a' }, { input_tokens: 100, output_tokens: 50 }), resultMsg(false)]
+      : [toolMsg('Read', { file_path: 'b' }, { input_tokens: 30, output_tokens: 20 }), resultMsg(false)]
+    return (async function* () { for (const m of msgs) yield m })()
+  })
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test-historie', titel: 'Token-Test' })
+  // Erster Turn haelt an einem Fake-Tor an, zweiter Turn (per Freigabe) laeuft bis zum echten Ende.
+  await engine.starte(run, 'los', async (frisch) => (frisch.freigegebeneTore.includes(1) ? null : { tor: 1, frage: 'x' }))
+  await warteAuf(() => ev.some((e) => e.art === 'tor'))
+  await runs.markiereTorFrei(run.id, 1)
+  await engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' })
+  await warteAuf(() => ev.filter((e) => e.art === 'lauf_ende').length === 1)
+
+  const { leseHistorie } = await import('./token-historie.mjs')
+  let eintrag = null
+  for (let i = 0; i < 100 && !eintrag; i++) {
+    eintrag = (await leseHistorie()).find((e) => e.runId === run.id)
+    if (!eintrag) await new Promise((r) => setTimeout(r, 10))
+  }
+  assert.ok(eintrag, 'Eintrag muss in der Historie erscheinen (Schreiben ist asynchron nach lauf_ende)')
+  assert.equal(eintrag.art, 'test-historie')
+  assert.equal(eintrag.titel, 'Token-Test')
+  assert.equal(eintrag.inputTokens, 130) // 100 + 30
+  assert.equal(eintrag.outputTokens, 70) // 50 + 20
+  assert.ok(Math.abs(eintrag.kostenUsd - 0.02) < 1e-9) // 0.01 + 0.01 (resultMsg-Default)
+  assert.equal(engine.tokenSummen.has(run.id), false, 'Akkumulator muss nach lauf_ende geleert werden')
+})

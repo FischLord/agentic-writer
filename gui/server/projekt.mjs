@@ -786,12 +786,13 @@ async function istAusgefuellt(file) {
 
 /** Was fuer den Start dasein muss — am Dateiinhalt geprueft, nicht an der Checkliste geglaubt. */
 export async function readSetup() {
-  const [stilreferenzen, vorgaben, stilprofil, forschungsfrage, gliederung] = await Promise.all([
+  const [stilreferenzen, vorgaben, stilprofil, forschungsfrage, gliederung, suchauftraege] = await Promise.all([
     listDir(PATHS.stilreferenzen),
     istAusgefuellt(PATHS.vorgaben),
     istAusgefuellt(PATHS.stilprofil),
     istAusgefuellt(PATHS.forschungsfrage),
     istAusgefuellt(PATHS.gliederung),
+    istAusgefuellt(PATHS.suchauftraege),
   ])
   return {
     vorgaben,
@@ -801,6 +802,7 @@ export async function readSetup() {
     stilreferenzen,
     forschungsfrage,
     gliederung,
+    suchauftraege,
   }
 }
 

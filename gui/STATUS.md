@@ -158,6 +158,49 @@ bestätigt real, alle behoben:
 7 neue Regressionstests (2 serverseitig für die Upload-Fixes, 1 serverseitig für die CSL-Gating, 4
 clientseitig), Suite jetzt bei **171 GUI-Tests** grün.
 
+**Update (2026-07-20, dritte Sitzung — die 7 zurückgestellten Punkte aus Abschnitt 6 + Rechercheplaner-
+Anbindung):** Auf ausdrücklichen Wunsch des Nutzers ("plane die fragen bis zum ende … am ende commit")
+alle sechs zugesagten Punkte umgesetzt, plus ein zusätzlicher, während der Sitzung gemeldeter Befund
+(Recherche-Thema kaum sichtbar). Die Gliederungstiefe-Design-Frage blieb bewusst offen (Nutzer:
+"diesmal auslassen") — siehe Abschnitt 6, Punkt 8.
+- **Lauf-Status im Hauptwidget**: eine Chat-Nachricht am Tor liess die Tor-Box verschwinden und
+  zeigte nur "arbeitet …" ohne jeden Bezug zur Nachricht — wirkte wie ein Abbruch. Jetzt wird die
+  gesendete Nachricht sofort im Live-Verlauf echot und der Status zeigt "verarbeitet deine
+  Nachricht …", bis das erste echte Fortschrittsereignis eintrifft.
+- **Live-Verlauf gerendert statt Rohtext**: Agententext im Live-Verlauf enthält oft Markdown
+  (`**fett**`), das bisher als Rohtext mit sichtbaren Sternchen erschien. Zeilenweise mit denselben
+  reinen Helfern (`escapeHtml`/`inline`) gerendert, die `render-markdown.mjs` für die Kapitel-
+  Leseansicht nutzt — kein neues Konzept, kein Block-Markdown nötig (kurze Statuszeilen, keine Kapitel).
+- **Live-Verlauf-Persistenz gegen Server-Neustart**: neues Modul `verlauf-persistenz.mjs` schreibt
+  jedes Ereignis zusätzlich (best effort) als JSONL je Lauf nach `gui/state/verlauf/`. Neue Route
+  `GET /api/verlauf?runId=` liest zurück; ein gescheiterter Lauf bekommt einen "Verlauf dieses Laufs
+  ansehen"-Knopf, der den persistierten Verlauf nachträglich in die Bühne rendert.
+- **"Ansehen"-Overlay rendert Markdown**: `.md`-Dateien (vorgaben.md, forschungsfrage.md, …) werden
+  jetzt mit demselben Renderer wie die Kapitel-Leseansicht gezeigt (leere claims/quellen, keine
+  Belege), `.csv` bleibt Rohtext. Overlay auf die breitere `gross`-Klasse gestellt.
+- **Token-Statistik: sitzungsübergreifende Historie + Popover**: neues Modul `token-historie.mjs`
+  persistiert einen Eintrag pro abgeschlossenem Lauf (Tokens/Kosten über alle Turns des Laufs
+  aufsummiert, s. `engine.mjs`) in `gui/state/token-historie.json`. Die Kopfzeilen-Anzeige ist jetzt
+  ein Knopf, der ein Popover mit Sitzung/Heute/Insgesamt/Ø pro Lauf/Ø pro Tag öffnet (reine
+  Aggregations-Funktion in `gui/web/token-historie.mjs`, ohne DOM testbar, analog
+  `render-markdown.mjs`).
+- **CSL-Auswahl als durchsuchbares Dropdown**: neues Modul `csl-repo.mjs` indiziert `.csl`-Dateien in
+  `CSL_STYLES_REPO` (per ENV umlenkbar, Default ein Geschwisterordner neben diesem Repo — leere Liste
+  statt Fehler, falls nicht vorhanden, Portabilität). Ein "Suchen"-Knopf neben dem bestehenden
+  "+ CSL-Datei"-Upload öffnet eine Trefferliste; Übernahme kopiert die Datei nach
+  `projekt/build/stil.csl` (Whitelist über den geladenen Index, kein Pfad-Ausbruch möglich).
+- **Rechercheplaner an die GUI angebunden** (Nutzer-Befund während dieser Sitzung: "ich sehe auch
+  noch kein Quellen-Scan-Button oder so … generell ist das Thema Quellen etwas wenig präsent"): der
+  `rechercheplaner`-Agent hatte bisher weder Skill noch GUI-Aktion — komplett unerreichbar. Neue
+  Aktion `starteRechercheplan()` (trägt sein Ergebnis in `projekt/research/suchauftraege.md` ein,
+  kein Tor), als Empfehlung direkt nach TOR 2 eingehängt (vor dem PDF-Hochladen, nicht blockierend),
+  `suchauftraege.md` in die Dokumente-Karte aufgenommen. Zusätzlich: "Quellen sichten"/"prüfen"
+  hatten nur den einen ephemeren Platz in der Naechster-Schritt-Karte — jetzt ein dauerhafter
+  "Quellen-Aktionen"-Block in der Quellen-Karte (Sucheaufträge, neue PDFs sichten, auf
+  Zitierfähigkeit prüfen), sichtbar unabhängig von der gerade aktuellen Empfehlung.
+
+41 neue Tests, Suite jetzt bei **212 GUI-Tests** grün.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)
@@ -304,6 +347,29 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
    der Git-Historie dieser Datei, falls die Herleitung nochmal gebraucht wird. Offen bleibt aus dieser
    Liste nur: der Endscreen-Flash-Fix ist per Regressionstest abgesichert, aber noch nicht live im
    echten Browser nachgestellt (s. Abschnitt 2).
+7. ~~Aus dem laufenden realen Testlauf (2026-07-20, zweite Sitzung), noch offen — Nutzer bewusst auf
+   „später" verschoben~~ — **6 von 7 Punkten erledigt, siehe Abschnitt 2, „Update (2026-07-20, dritte
+   Sitzung — die 7 zurückgestellten Punkte aus Abschnitt 6 + Rechercheplaner-Anbindung)".** Lauf-
+   Status im Hauptwidget, Live-Verlauf-Rendering, Live-Verlauf-Persistenz, Markdown im Ansehen-
+   Overlay, Token-Historie + Popover, CSL-Auswahl als Dropdown — plus zusätzlich, als eigener
+   Nutzer-Befund während dieser Sitzung gemeldet: die Rechercheplaner-Anbindung (das Recherche-/
+   Quellen-Thema war im Cockpit kaum sichtbar; `rechercheplaner` hatte weder Skill noch GUI-Aktion).
+   Nur die Gliederungstiefe-Design-Frage blieb bewusst offen (Nutzer: „diesmal auslassen") — siehe
+   Punkt 8.
+8. **Gliederungstiefe (1.1, 1.1.1) ist im System nirgends als eigenes Konzept modelliert** —
+     recherchiert, siehe Begruendung unten. `gliederung.md`s "Kapitelstruktur"-Tabelle kennt nur eine
+     flache `Nr.` (1, 2, …, n), ebenso `chapters/NN-titel.md` und der `claim_id`-Präfix `KNN` im
+     Claim-Evidence-Plan (`argumentation`-Agent). Alles unterhalb eines Kapitels (Unterkapitel wie
+     2.1/2.3.2, `##`/`###`-Überschriften) ist vollstaendig der freien Textstrukturierung des
+     `schreibagent` ueberlassen — kein Agent/Skill/Template adressiert das. Die Argumentationslinie im
+     Template erlaubt zwar `\d+\.\d+`-Nummern, `readGliederung()` in `gui/server/projekt.mjs` filtert
+     sie dort aber bewusst als "zu fein für den Überblick" heraus (Kommentar im Code). Würde jemand
+     eine `2.1`-Zeile in die "Kapitelstruktur"-Tabelle selbst schreiben, parst `leseKapitelstrukturArbeitstitel()`
+     nur die führende Ziffer (`Number(/^\d+/.exec(...))`) — das würde still mit der Kapitel-2-Zeile
+     kollidieren (`titelKurz` wird überschrieben), kein Fehler, aber falsches Ergebnis. Offene Frage
+     fuer spaeter: braucht es eine dokumentierte/erzwungene Unterkapitel-Ebene, oder reicht "bewusst
+     nicht modelliert, schreibagent entscheidet frei" als Design — und falls Ersteres, muss die
+     GUI-Tabellen-Parsing-Kollision zuerst behoben werden.
 
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT
@@ -330,6 +396,14 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
   Nutzer-Feedback, für Einrichtung + Kapitel-Knöpfe umgesetzt; gilt als Leitlinie für künftige
   ähnliche Widgets.
 - **Nächste Sitzung: echten Durchlauf anhand eines realen Beispiels durchspielen** — offen.
+- **Live-Verlauf-Zeilen: leichtgewichtig gerendert statt eigener HUD-Bau** — Nutzer-Entscheidung
+  (2026-07-20, dritte Sitzung): `escapeHtml`/`inline` aus `render-markdown.mjs` wiederverwenden statt
+  eine eigene HUD-Darstellung zu bauen, umgesetzt.
+- **Token-Statistik: echte sitzungsübergreifende Historie statt nur aktueller Sitzung** —
+  Nutzer-Entscheidung (2026-07-20, dritte Sitzung), umgesetzt (`token-historie.mjs`, ein Eintrag pro
+  abgeschlossenem Lauf).
+- **Gliederungstiefe (1.1, 1.1.1) modellieren: diesmal ausgelassen** — Nutzer-Entscheidung
+  (2026-07-20, dritte Sitzung), bleibt offene Design-Frage, siehe Abschnitt 6, Punkt 8.
 
 ---
 

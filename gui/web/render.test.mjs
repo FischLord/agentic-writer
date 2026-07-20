@@ -70,7 +70,7 @@ const leererProjekt = () => ({
   claims: { claims: [], anzahl: 0, nachStatus: {} },
   kapitelDateien: [],
   gliederung: { vorhanden: false, kapitel: [], raw: null },
-  reviews: [], plaene: [], builds: [], setup: { vorgaben: false, stilprofil: false, csl: false, referenceDocx: false, stilreferenzen: [], forschungsfrage: false, gliederung: false },
+  reviews: [], plaene: [], builds: [], setup: { vorgaben: false, stilprofil: false, csl: false, referenceDocx: false, stilreferenzen: [], forschungsfrage: false, gliederung: false, suchauftraege: false },
   abgleich: [], projektPfad: 'projekt',
 })
 
@@ -162,7 +162,7 @@ test('Naechster-Schritt-Karte: Text und Knopf stammen aus derselben Empfehlung, 
     { nummer: 3, freigegeben: false, datum: null },
     { nummer: 4, freigegeben: false, datum: null },
   ]
-  p.setup = { vorgaben: true, stilprofil: true, csl: false, referenceDocx: false, stilreferenzen: ['a.md'], forschungsfrage: true, gliederung: true }
+  p.setup = { vorgaben: true, stilprofil: true, csl: false, referenceDocx: false, stilreferenzen: ['a.md'], forschungsfrage: true, gliederung: true, suchauftraege: true }
   p.quellen = { dateien: ['a.pdf'], anzahlDateien: 1, register: [], anzahlRegister: 0, citable: 0, nachStatus: {}, verwaisteDateien: ['a.pdf'], fehlendeDateien: [], citableOhneDatei: [] }
   speise({ projekt: p, runs: [] })
 
@@ -784,6 +784,315 @@ test('Regression: Lauf-Anzeige bleibt waehrend der gesamten Laufzeit sichtbar, n
     // Terminal-Ereignis trifft ein, weiterhin ohne 'zustand'-Broadcast.
     laufEreignis({ art: 'lauf_ende', runId: 'run_glied', zustand: 'FERTIG' })
     assert.equal(dom.getElementById('lauf-anzeige').hidden, true, 'Anzeige muss nach Laufende wieder verschwinden')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest (Testlauf-Befund, zweite Sitzung): eine Chat-Nachricht am Tor liess die Tor-Box
+// verschwinden und zeigte nur das generische "arbeitet ..." -- ohne jeden Bezug zur gerade
+// gesendeten Nachricht. Der Nutzer hielt das faelschlich fuer einen Bug ("Fenster schliesst sich").
+test('Chat-Nachricht am Tor: sofortiges Echo im Verlauf + Uebergangstext bis zum ersten Fortschritt', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/nachricht')) return { ok: true, json: async () => ({ ok: true }) }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    const run = { id: 'run_chat', titel: 'Forschungsfrage (TOR 1)', zustand: 'WARTET_AUF_TOR', tor: 1, torFrage: 'Bitte pruefen.' }
+    speise({ projekt: p, runs: [run] })
+
+    dom.getElementById('chat-eingabe').value = 'Bitte auch X beruecksichtigen'
+    dom.getElementById('chat-senden').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const echo = dom.querySelector('.v-eigene')
+    assert.ok(echo, 'gesendete Nachricht muss sofort im Verlauf erscheinen')
+    assert.match(echo.textContent, /Bitte auch X beruecksichtigen/)
+
+    // Server bestaetigt: Lauf faellt auf LAEUFT zurueck (kein Tor mehr), noch kein Fortschritt.
+    speise({ projekt: p, runs: [{ ...run, zustand: 'LAEUFT', tor: null, torFrage: null }] })
+    assert.match(dom.getElementById('buehne-status').innerHTML, /verarbeitet deine Nachricht/)
+
+    // Erstes echtes Fortschritts-Ereignis trifft ein -> der Uebergangstext hat ausgedient.
+    laufEreignis({ art: 'fortschritt', runId: 'run_chat', text: 'liest projekt/planning/forschungsfrage.md' })
+    speise({ projekt: p, runs: [{ ...run, zustand: 'LAEUFT', tor: null, torFrage: null }] })
+    const statusHtml = dom.getElementById('buehne-status').innerHTML
+    assert.doesNotMatch(statusHtml, /verarbeitet deine Nachricht/)
+    assert.match(statusHtml, /arbeitet …/)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest: Agententext im Live-Verlauf enthielt oft Markdown (**fett**), das bisher als
+// Rohtext mit sichtbaren Sternchen erschien.
+test('Live-Verlauf: Markdown in Agententext wird gerendert statt als Rohtext gezeigt', () => {
+  const p = leererProjekt()
+  const run = { id: 'run_md', titel: 'Kapitel 3', zustand: 'LAEUFT', tor: null, torFrage: null }
+  speise({ projekt: p, runs: [run] })
+  laufEreignis({ art: 'text', runId: 'run_md', text: 'Quelle **Mueller (2020)** gefunden.' })
+  const zeile = [...dom.querySelectorAll('.v-text')].find((z) => z.textContent.includes('Mueller'))
+  assert.ok(zeile, 'Text-Zeile muss erscheinen')
+  assert.ok(zeile.innerHTML.includes('<strong>Mueller (2020)</strong>'), 'Markdown-Fett muss gerendert werden')
+  assert.ok(!zeile.textContent.includes('**'), 'keine rohen Markdown-Sternchen mehr im sichtbaren Text')
+})
+
+// Regressionstest (Testlauf-Befund): die "Ansehen"-Dokumentenansicht zeigte .md-Dateien 1:1 als
+// Rohtext -- schwer lesbar bei vorgaben.md/forschungsfrage.md/gliederung.md mit viel Formatierung.
+test('Dokumente-Ansehen: Markdown-Dateien werden gerendert, nicht als Rohtext gezeigt', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/datei')) {
+      return { ok: true, json: async () => ({ text: '# Vorgaben\n\nZitiersystem: **APA 7**.' }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.setup = { ...p.setup, vorgaben: true }
+    speise({ projekt: p, runs: [] })
+
+    const zeile = [...dom.querySelectorAll('#dokumente-liste .dok-zeile')].find((z) => z.textContent.includes('Vorgaben'))
+    zeile.querySelector('.tat').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const inhalt = dom.getElementById('datei-inhalt')
+    assert.ok(inhalt.classList.contains('lese-inhalt'), 'Markdown-Datei muss die Lese-Typografie bekommen')
+    assert.ok(inhalt.innerHTML.includes('<h2>Vorgaben</h2>'), 'Ueberschrift muss gerendert werden')
+    assert.ok(inhalt.innerHTML.includes('<strong>APA 7</strong>'), 'Fett muss gerendert werden')
+    assert.ok(!inhalt.textContent.includes('# Vorgaben'), 'keine rohe Markdown-Raute mehr im sichtbaren Text')
+
+    const box = dom.getElementById('datei-overlay').querySelector('.overlay-box')
+    assert.ok(box.classList.contains('gross'), 'Overlay muss die breitere gross-Klasse nutzen')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest (Testlauf-Befund, zweite Sitzung): rechercheplaner war weder Skill noch
+// GUI-Aktion -- das Cockpit sprang nach TOR 2 direkt zum PDF-Hochladen, ohne je Suchstrings oder
+// Datenbanken/Plattformen (Google Scholar etc.) vorzuschlagen.
+test('Naechster Schritt empfiehlt Sucheaufträge nach TOR 2, bevor PDFs hochgeladen werden', async () => {
+  const urspruenglichesFetch = global.fetch
+  let gesendeterBody = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/aktion')) {
+      gesendeterBody = JSON.parse(opt.body)
+      return { ok: true, json: async () => ({ ok: true, run: { id: 'run_r', titel: 'Sucheaufträge erstellen' } }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.setup = { ...p.setup, vorgaben: true, forschungsfrage: true, gliederung: true, suchauftraege: false }
+    p.status.tore = [
+      { nummer: 1, freigegeben: true, datum: '2026-07-01' },
+      { nummer: 2, freigegeben: true, datum: '2026-07-02' },
+      { nummer: 3, freigegeben: false, datum: null },
+      { nummer: 4, freigegeben: false, datum: null },
+    ]
+    speise({ projekt: p, runs: [] })
+
+    assert.match(dom.getElementById('naechster-schritt-text').textContent, /Sucheaufträge|Google Scholar/)
+    const btn = dom.querySelector('#naechster-schritt-knopf button')
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(gesendeterBody.was, 'rechercheplan')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('Dokumente-Karte zeigt Sucheaufträge-Link, sobald suchauftraege.md ausgefuellt ist', () => {
+  const p = leererProjekt()
+  p.setup = { ...p.setup, suchauftraege: true }
+  speise({ projekt: p, runs: [] })
+  const zeilen = [...dom.querySelectorAll('#dokumente-liste .dok-zeile')]
+  assert.ok(zeilen.some((z) => z.textContent.includes('Sucheaufträge')))
+})
+
+// Regressionstest: "Quellen sichten"/"pruefen" hatten bisher nur den einen ephemeren Platz in der
+// Naechster-Schritt-Karte -- kein dauerhaft sichtbarer Knopf, sobald eine andere Empfehlung Vorrang
+// hatte (Nutzer-Befund: "ich sehe auch noch kein Quellen-Scan-Button oder so").
+test('Quellen-Karte: dauerhafte Aktions-Knoepfe statt nur ephemerer Naechster-Schritt-Empfehlung', async () => {
+  const urspruenglichesFetch = global.fetch
+  let gesendeterBody = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/aktion')) {
+      gesendeterBody = JSON.parse(opt.body)
+      return { ok: true, json: async () => ({ ok: true, run: { id: 'r', titel: 't' } }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.setup = { ...p.setup, suchauftraege: true }
+    p.status.tore = [
+      { nummer: 1, freigegeben: true, datum: '2026-07-01' },
+      { nummer: 2, freigegeben: true, datum: '2026-07-02' },
+      { nummer: 3, freigegeben: false, datum: null },
+      { nummer: 4, freigegeben: false, datum: null },
+    ]
+    p.quellen = {
+      dateien: ['a.pdf', 'b.pdf'], anzahlDateien: 2,
+      register: [{ key: 'x2020', autor: 'X', jahr: '2020', titel: 'T', status: 'GESCANNT', datei: 'a.pdf', dateiVorhanden: true }],
+      anzahlRegister: 1, citable: 0, nachStatus: { GESCANNT: 1 },
+      verwaisteDateien: ['b.pdf'], fehlendeDateien: [], citableOhneDatei: [],
+    }
+    speise({ projekt: p, runs: [] })
+
+    const knoepfe = [...dom.querySelectorAll('#quellen-aktionen button')]
+    const namen = knoepfe.map((b) => b.textContent)
+    assert.ok(namen.some((n) => n.includes('Sucheaufträge aktualisieren')), 'Sucheauftraege-Aktion muss erscheinen')
+    assert.ok(namen.some((n) => n.includes('Neue PDFs sichten (1)')), 'Sicht-Aktion muss die Anzahl zeigen')
+    assert.ok(namen.some((n) => n.includes('Auf Zitierfähigkeit prüfen (1)')), 'Pruef-Aktion muss die Anzahl zeigen')
+
+    knoepfe.find((b) => b.textContent.includes('Neue PDFs sichten')).click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(gesendeterBody.was, 'scan-quellen')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('Quellen-Aktionen bleiben waehrend eines laufenden Vorgangs verborgen', () => {
+  const p = leererProjekt()
+  p.setup = { ...p.setup, suchauftraege: false }
+  p.status.tore = [
+    { nummer: 1, freigegeben: true, datum: '2026-07-01' },
+    { nummer: 2, freigegeben: true, datum: '2026-07-02' },
+    { nummer: 3, freigegeben: false, datum: null },
+    { nummer: 4, freigegeben: false, datum: null },
+  ]
+  p.quellen.verwaisteDateien = ['a.pdf']
+  const run = { id: 'r1', titel: 'Kapitel 1', zustand: 'LAEUFT', tor: null, torFrage: null }
+  speise({ projekt: p, runs: [run] })
+  assert.equal(dom.querySelectorAll('#quellen-aktionen button').length, 0)
+})
+
+// Regressionstest: der Live-Verlauf eines gescheiterten Laufs war nach einem Server-Neustart
+// unwiederbringlich weg (nur im Speicher gehalten). engine.mjs schreibt jedes Ereignis jetzt
+// zusaetzlich auf die Platte mit (verlauf-persistenz.mjs, GET /api/verlauf liest es zurueck).
+test('Gescheiterter Lauf: "Verlauf dieses Laufs ansehen" laedt den persistierten Verlauf nach', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/verlauf')) {
+      return {
+        ok: true,
+        json: async () => ({
+          ereignisse: [
+            { art: 'text', text: 'liest projekt/planning/forschungsfrage.md' },
+            { art: 'ende', fehler: true },
+          ],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    // Eigener, im Rest der Datei unbenutzter Lauf-Id -- letzterFehlerRunId/verlaufPufferRunId sind
+    // App-weiter Zustand, der ueber Tests hinweg im selben DOM-Modul erhalten bleibt (ein
+    // wiederverwendetes 'run_fehl' aus einem frueheren Test wuerde die Box hier faelschlich
+    // unterdruecken, weil sie dort schon als "gesehen" markiert wurde).
+    speise({
+      projekt: p,
+      runs: [{ id: 'run_fehl_persistenz', titel: 'Kapitel 5', zustand: 'FEHLER', fehlerAnzeige: 'Es ist ein technischer Fehler aufgetreten.' }],
+    })
+
+    const knopf = [...dom.querySelectorAll('#verlauf button')].find((b) => b.textContent.includes('Verlauf dieses Laufs ansehen'))
+    assert.ok(knopf, 'Knopf muss bei einem gescheiterten Lauf erscheinen')
+    knopf.click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.match(dom.getElementById('verlauf').textContent, /forschungsfrage\.md/)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest: CSL-Auswahl als durchsuchbares Dropdown (baut auf F8 auf, "nur Stufe 1" laut
+// STATUS.md) -- der "Suchen"-Knopf oeffnet eine Trefferliste, ein Klick uebernimmt den Stil.
+test('CSL-Suche: Knopf oeffnet Overlay, Eingabe sucht (debounced), Klick uebernimmt den Stil', async () => {
+  const urspruenglichesFetch = global.fetch
+  const angefragt = []
+  global.fetch = async (pfad, opt) => {
+    const s = String(pfad)
+    if (s.includes('/api/csl-suche')) {
+      angefragt.push(s)
+      return { ok: true, json: async () => ({ treffer: [{ dateiname: 'dgps.csl', titel: 'Deutsche Gesellschaft für Psychologie' }] }) }
+    }
+    if (s.includes('/api/csl-uebernehmen')) {
+      angefragt.push({ pfad: s, body: JSON.parse(opt.body) })
+      return { ok: true, json: async () => ({ ok: true }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    speise({ projekt: p, runs: [] })
+
+    const zeile = [...dom.querySelectorAll('#setup li')].find((z) => z.textContent.includes('Zitierstil'))
+    const suchBtn = [...zeile.querySelectorAll('button')].find((b) => b.textContent === 'Suchen')
+    assert.ok(suchBtn, 'CSL-Suchen-Knopf muss neben dem Upload existieren')
+    suchBtn.click()
+    assert.equal(dom.getElementById('csl-overlay').hidden, false)
+    await new Promise((r) => setTimeout(r, 0)) // initiale Suche mit leerer Eingabe (kein Debounce)
+
+    dom.getElementById('csl-suche').value = 'psychologie'
+    dom.getElementById('csl-suche').dispatchEvent(new window.Event('input'))
+    await new Promise((r) => setTimeout(r, 250)) // Debounce (200ms) abwarten
+
+    const treffer = [...dom.querySelectorAll('#csl-treffer .csl-treffer-knopf')]
+    assert.equal(treffer.length, 1)
+    assert.match(treffer[0].textContent, /Psychologie/)
+
+    treffer[0].click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(dom.getElementById('csl-overlay').hidden, true, 'Overlay muss nach Uebernahme schliessen')
+    const uebernahme = angefragt.find((a) => a && a.pfad && a.pfad.includes('csl-uebernehmen'))
+    assert.equal(uebernahme.body.dateiname, 'dgps.csl')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// Regressionstest: die Kopfzeilen-Anzeige zeigte bisher nur eine einzelne Zahl fuer die laufende
+// (per Reload verlorene) Browser-Sitzung -- keine Historie ueber Sitzungen/Tage hinweg.
+test('Token-Statistik-Popover: Klick oeffnet Historie-Aufschluesselung, Klick ausserhalb schliesst', async () => {
+  const urspruenglichesFetch = global.fetch
+  const heute = new Date().toISOString().slice(0, 10)
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/token-historie')) {
+      return {
+        ok: true,
+        json: async () => ({
+          eintraege: [
+            { runId: 'r1', datum: `${heute}T09:00:00.000Z`, inputTokens: 1000, outputTokens: 0, kostenUsd: 0.1 },
+            { runId: 'r2', datum: '2020-01-01T09:00:00.000Z', inputTokens: 2000, outputTokens: 0, kostenUsd: 0.2 },
+          ],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    dom.getElementById('kosten').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const pop = dom.getElementById('kosten-popover')
+    assert.equal(pop.hidden, false, 'Popover muss nach Klick sichtbar sein')
+    assert.match(pop.textContent, /Diese Sitzung/)
+    assert.match(pop.textContent, /Heute/)
+    assert.match(pop.textContent, /Insgesamt/)
+    assert.match(pop.textContent, /0\.30 \$/, 'Gesamtkosten muessen ueber beide Eintraege summiert sein')
+
+    // Klick ausserhalb schliesst das Popover wieder.
+    dom.getElementById('kopf-phase').dispatchEvent(new window.Event('click', { bubbles: true }))
+    assert.equal(pop.hidden, true)
   } finally {
     global.fetch = urspruenglichesFetch
   }

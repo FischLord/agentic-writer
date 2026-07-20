@@ -22,6 +22,8 @@ import { SDK_BASE_OPTIONS } from './config.mjs'
 import { uebersetze } from './stream.mjs'
 import * as runs from './runs.mjs'
 import { torPrueferFuer } from './tor-pruefer.mjs'
+import { schreibeEreignis } from './verlauf-persistenz.mjs'
+import { vermerkeLauf } from './token-historie.mjs'
 
 // Wie oft der Motor einen unfertigen Schritt (Kapitel/Reviews fehlen noch) automatisch fortsetzt,
 // bevor er aufgibt. Ohne Deckel liefe ein Agent, der den Schritt partout nicht abschliesst, endlos
@@ -135,6 +137,42 @@ export class Engine extends EventEmitter {
     this.verlauf = { runId: null, ereignisse: [], seqZaehler: 0 }
     // Jedes eigene Ereignis mitschneiden (an die Verlaufs-Historie anhaengen).
     this.on('ereignis', (runId, ev) => this._merkeVerlauf(runId, ev))
+    // Token-/Kosten-Summe je Lauf (kann mehrere Turns umfassen) fuer die sitzungsuebergreifende
+    // Historie -- runId -> { input, output, kostenUsd }. Wird bei lauf_ende geschrieben und geleert.
+    this.tokenSummen = new Map()
+    this.on('ereignis', (runId, ev) => this._trackKosten(runId, ev))
+  }
+
+  _trackKosten(runId, ev) {
+    let summe = this.tokenSummen.get(runId)
+    if (!summe) {
+      summe = { input: 0, output: 0, kostenUsd: 0 }
+      this.tokenSummen.set(runId, summe)
+    }
+    if (ev.art === 'usage') {
+      summe.input += ev.input || 0
+      summe.output += ev.output || 0
+    } else if (ev.art === 'ende' && ev.kostenUsd != null) {
+      summe.kostenUsd += ev.kostenUsd
+    } else if (ev.art === 'lauf_ende') {
+      this.tokenSummen.delete(runId)
+      if (summe.input || summe.output || summe.kostenUsd) {
+        runs
+          .findRun(runId)
+          .then((run) =>
+            vermerkeLauf({
+              runId,
+              art: run?.art || null,
+              titel: run?.titel || null,
+              datum: new Date().toISOString(),
+              inputTokens: summe.input,
+              outputTokens: summe.output,
+              kostenUsd: summe.kostenUsd,
+            }),
+          )
+          .catch(() => {})
+      }
+    }
   }
 
   _merkeVerlauf(runId, ev) {
@@ -149,6 +187,9 @@ export class Engine extends EventEmitter {
     // Nur die fuers Cockpit renderbaren Ereignisse; Verlauf begrenzen (Speicher).
     this.verlauf.ereignisse.push(ev)
     if (this.verlauf.ereignisse.length > 500) this.verlauf.ereignisse.shift()
+    // Zusaetzlich (best effort, nie blockierend) auf die Platte mitschreiben -- ueberlebt einen
+    // Server-Neustart mitten im Lauf, anders als der reine In-Memory-Puffer oben.
+    schreibeEreignis(runId, ev)
   }
 
   /**

@@ -51,6 +51,18 @@ export async function starteGliederung() {
 
 // ---------------------------------------------------------------- Quellen
 
+export async function starteRechercheplan() {
+  const run = await runs.erstelleRun({ art: 'rechercheplan', titel: 'Sucheaufträge erstellen' })
+  const prompt =
+    'Starte den rechercheplaner-Subagenten auf Basis der freigegebenen Forschungsfrage (und der ' +
+    'Gliederung, falls schon vorhanden). Trage sein Ergebnis (neue oder aktualisierte Sucheinträge: ' +
+    'Suchstrings, passende Datenbanken/Plattformen wie Google Scholar oder Fachdatenbanken, ' +
+    'Ein-/Ausschlusskriterien) im vorgesehenen Tabellenformat in projekt/research/suchauftraege.md ' +
+    'ein. Schreibe nur diese Datei, sonst nichts. Das ist kein Tor -- keine Freigabe noetig, nur eine ' +
+    'Arbeitsgrundlage fuer die manuelle Suche des Menschen.'
+  return starte(run, prompt)
+}
+
 export async function starteScanQuellen() {
   const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen sichten' })
   return starte(run, '/scan-quellen')

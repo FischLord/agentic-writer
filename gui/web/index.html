@@ -26,7 +26,10 @@
             <span class="puls"></span>
             <span id="lauf-anzeige-text"></span>
           </span>
-          <span id="kosten" class="kosten" title="Verbrauchte Token in dieser Sitzung"></span>
+          <div class="kosten-wrap">
+            <button id="kosten" class="kosten" title="Token-Statistik" aria-expanded="false" aria-haspopup="true"></button>
+            <div id="kosten-popover" class="kosten-popover" role="dialog" aria-label="Token-Statistik" hidden></div>
+          </div>
           <button id="theme-schalter" class="icon-knopf" title="Hell/Dunkel umschalten" aria-label="Hell/Dunkel umschalten">◐</button>
         </div>
       </header>
@@ -109,6 +112,9 @@
             </label>
           </div>
           <div id="quellen-ampel" class="quellen-ampel"></div>
+          <!-- Dauerhaft erreichbare Quellen-Aktionen (nicht nur ueber die ephemere Naechster-Schritt-
+               Karte) -- sonst wirkt das Recherche-Thema kaum vorhanden (Testlauf-Befund). -->
+          <div id="quellen-aktionen" class="quellen-aktionen"></div>
           <ul id="quellen-liste" class="quellen-liste"></ul>
         </div>
 
@@ -121,12 +127,12 @@
 
     <!-- Datei-Ansicht (Overlay statt Filesystem-Ausflug) -->
     <div id="datei-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="datei-titel" hidden>
-      <div class="overlay-box">
+      <div class="overlay-box gross">
         <div class="overlay-kopf">
           <h3 id="datei-titel"></h3>
           <button id="datei-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
         </div>
-        <pre id="datei-inhalt" class="datei-inhalt"></pre>
+        <div id="datei-inhalt" class="datei-inhalt"></div>
       </div>
     </div>
 
@@ -163,6 +169,19 @@
         <div class="tor-knoepfe">
           <button id="ueberarbeiten-start" class="knopf knopf-primaer">Überarbeitung starten</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Zitierstil (CSL) suchen -->
+    <div id="csl-overlay" class="overlay" role="dialog" aria-modal="true" hidden>
+      <div class="overlay-box klein">
+        <div class="overlay-kopf">
+          <h3>Zitierstil (CSL) suchen</h3>
+          <button id="csl-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <p class="overlay-hilfe" id="csl-hilfe" hidden>Kein lokaler CSL-Stil-Index gefunden. Lade die Datei stattdessen manuell hoch.</p>
+        <input type="text" id="csl-suche" class="tor-kommentar" placeholder="z. B. APA, DGPs, IEEE …" aria-label="Zitierstil suchen" />
+        <ul id="csl-treffer" class="csl-treffer"></ul>
       </div>
     </div>
 

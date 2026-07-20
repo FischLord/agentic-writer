@@ -120,7 +120,21 @@ body {
 .kopf h1 { margin: 0; font-size: 1.15rem; font-weight: 650; }
 .kopf-phase { margin: 0.15rem 0 0; color: var(--text-leise); font-size: 0.85rem; }
 .kopf-rechts { display: flex; align-items: center; gap: 0.75rem; }
-.kosten { color: var(--text-leise); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.kosten-wrap { position: relative; }
+.kosten {
+  color: var(--text-leise); font-size: 0.8rem; font-variant-numeric: tabular-nums;
+  background: none; border: none; cursor: pointer; padding: 0.2rem 0.4rem; border-radius: 6px;
+  font-family: var(--font);
+}
+.kosten:hover { background: var(--flaeche-2); color: var(--text); }
+.kosten-popover {
+  position: absolute; right: 0; top: 100%; margin-top: 0.4rem; z-index: 60;
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 10px;
+  box-shadow: var(--schatten); padding: 0.6rem 0.8rem; min-width: 13rem;
+  display: flex; flex-direction: column; gap: 0.35rem;
+}
+.kosten-zeile { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.82rem; color: var(--text-leise); }
+.kosten-zeile strong { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 650; }
 /* Durchgaengiger "laeuft gerade"-Hinweis -- vorher stand der einzige Hinweis nur im Fliesstext der
    Naechster-Schritt-Karte, leicht zu uebersehen (Testlauf-Befund). Erscheint sofort optimistisch
    beim Klick (aktion()), noch bevor die WS-Bestaetigung eintrifft. */
@@ -276,6 +290,7 @@ body {
 .verlauf { flex: 1; overflow-y: auto; max-height: 55vh; display: flex; flex-direction: column; gap: 0.5rem; padding-right: 0.3rem; }
 .v-zeile { font-size: 0.88rem; padding: 0.4rem 0.6rem; border-radius: 7px; }
 .v-text { background: var(--flaeche-2); white-space: pre-wrap; }
+.v-text.v-eigene { background: var(--tor-bg); color: var(--tor); font-weight: 550; }
 .v-fortschritt { color: var(--text-leise); font-size: 0.82rem; display: flex; gap: 0.5rem; }
 .v-fortschritt .agent { color: var(--akzent); font-weight: 600; }
 .v-werkzeug { color: var(--text-leise); font-size: 0.8rem; font-family: var(--mono); }
@@ -372,6 +387,8 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
   border-radius: 6px; cursor: pointer; font-weight: 600;
 }
 .quellen-ampel { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap; }
+.quellen-aktionen { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 0.75rem; }
+.quellen-aktionen:empty { display: none; margin: 0; }
 .ampel-wert {
   font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 6px;
   background: var(--flaeche-2); color: var(--text-leise);
@@ -424,6 +441,19 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
   margin: 0; padding: 1.2rem; overflow: auto; font-family: var(--mono);
   font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
 }
+/* Markdown-Dateien (.md) werden gerendert statt als Rohtext gezeigt (Testlauf-Befund: schwer
+   lesbar bei vorgaben.md/forschungsfrage.md/gliederung.md mit viel Formatierung) -- dieselbe
+   Typografie wie die Kapitel-Leseansicht (.lese-inhalt), daher hier die Mono-/Pre-Vorgaben aufheben. */
+.datei-inhalt.lese-inhalt { white-space: normal; font-family: var(--font); font-size: 1rem; word-break: normal; }
+
+/* --- CSL-Stil suchen --- */
+.csl-treffer { list-style: none; margin: 0.75rem 1.2rem 1rem; padding: 0; max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.3rem; }
+.csl-treffer-knopf {
+  width: 100%; text-align: left; background: var(--flaeche-2); border: 1px solid var(--rand);
+  color: var(--text); border-radius: 6px; padding: 0.45rem 0.6rem; font-size: 0.85rem; cursor: pointer;
+}
+.csl-treffer-knopf:hover { background: var(--rand); }
+.csl-leer { color: var(--text-leise); font-size: 0.85rem; padding: 0.4rem 0; }
 
 /* --- Kapitel-Leseansicht --- */
 .overlay-box.gross { max-width: 900px; }

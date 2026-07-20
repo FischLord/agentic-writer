@@ -103,6 +103,17 @@ export const UPLOAD_KINDS = {
 
 export const PORT = Number(process.env.PORT || 4173)
 
+/**
+ * Lokaler Klon von github.com/citation-style-language/styles (fuer die durchsuchbare CSL-Auswahl,
+ * s. csl-repo.mjs) -- rein optional, per ENV umlenkbar. Default ist ein Geschwisterordner neben
+ * diesem Repo, wie er beim Autor tatsaechlich liegt; existiert er nicht, liefert csl-repo.mjs
+ * einfach eine leere Trefferliste statt eines Fehlers (Portabilitaet, CLAUDE.md Grundgesetz 7 --
+ * nicht jede Installation hat diesen Klon, und der manuelle CSL-Upload bleibt in jedem Fall nutzbar).
+ */
+export const CSL_STYLES_REPO = process.env.CSL_STYLES_REPO
+  ? path.resolve(process.env.CSL_STYLES_REPO)
+  : path.resolve(GUI, '..', '..', 'styles')
+
 // ---------------------------------------------------------------- Herkunfts-/Pfad-Zaeune
 //
 // Der Server ist ein LOKALES Werkzeug: nur der eigene Browser auf demselben Rechner darf ihn

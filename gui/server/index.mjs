@@ -29,6 +29,9 @@ import * as runs from './runs.mjs'
 import * as A from './aktionen.mjs'
 import { engine } from './engine.mjs'
 import * as lock from './lock.mjs'
+import { leseVerlauf } from './verlauf-persistenz.mjs'
+import * as CSL from './csl-repo.mjs'
+import { leseHistorie } from './token-historie.mjs'
 
 // Sperre, Aufraeumen und das eigentliche server.listen() passieren erst in starteServer() am
 // Dateiende — und nur, wenn diese Datei direkt gestartet wird (npm start). Beim Import aus einem
@@ -235,6 +238,34 @@ async function api(req, res, url) {
     }
   }
 
+  if (req.method === 'GET' && p === '/api/verlauf') {
+    // Liest den auf die Platte mitgeschriebenen Verlauf eines (auch laengst beendeten) Laufs
+    // zurueck -- Haertung gegen Server-Neustart mitten in einem Lauf (der In-Memory-Puffer in
+    // engine.mjs ist dann weg). Unbekannte/nie geschriebene runId liefert einfach eine leere Liste.
+    const runId = url.searchParams.get('runId') || ''
+    return sendJson(res, 200, { ereignisse: await leseVerlauf(runId) })
+  }
+
+  if (req.method === 'GET' && p === '/api/token-historie') {
+    return sendJson(res, 200, { eintraege: await leseHistorie() })
+  }
+
+  if (req.method === 'GET' && p === '/api/csl-suche') {
+    const q = url.searchParams.get('q') || ''
+    return sendJson(res, 200, { treffer: await CSL.sucheCslStile(q) })
+  }
+
+  if (req.method === 'POST' && p === '/api/csl-uebernehmen') {
+    const { dateiname } = await leseBody(req)
+    try {
+      await CSL.uebernehmeCslStil(dateiname, PATHS.csl)
+      broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
+      return sendJson(res, 200, { ok: true })
+    } catch (e) {
+      return sendJson(res, 400, { fehler: String(e?.message || e) })
+    }
+  }
+
   if (req.method === 'GET' && p === '/api/argumentationsplan') {
     const nummer = url.searchParams.get('nummer')
     try {
@@ -302,6 +333,7 @@ async function aktion(res, body) {
       case 'stilprofil': run = await A.starteStilprofil(); break
       case 'forschungsfrage': run = await A.starteForschungsfrage(body.thema || ''); break
       case 'gliederung': run = await A.starteGliederung(); break
+      case 'rechercheplan': run = await A.starteRechercheplan(); break
       case 'scan-quellen': run = await A.starteScanQuellen(); break
       case 'pruefe-quellen': run = await A.startePruefeQuellen(); break
       case 'kapitel': run = await A.starteKapitel(body.nummer); break
