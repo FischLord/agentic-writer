@@ -12,16 +12,27 @@ Ziel: alle neuen, echten PDFs in `projekt/sources/` erfassen, kartieren und Lüc
 
 1. **Bestandsaufnahme.** Liste die Dateien in `projekt/sources/`. Lies `quellen-register.csv` und
    bestimme, welche Dateien noch **nicht** (oder nur als `NEU`) erfasst sind.
-2. **Parallel scannen.** Starte für jede noch nicht gescannte Datei **einen** `quellen-scanner`-Subagenten
+2. **Volltext-Sidecars sicherstellen.** Führe aus:
+
+   ```bash
+   python "$CLAUDE_PROJECT_DIR/.claude/scripts/pdf-text-sidecar.py"
+   ```
+
+   (idempotent — überspringt bereits vorhandene Sidecars). Das Skript legt `projekt/sources/_text/<name>.txt`
+   an, wo das Read-Werkzeug eine PDF direkt lesen kann, dient das als Fallback für Hosts ohne `pdftoppm`. Für
+   PDFs, die laut Ausgabe **fehlgeschlagen** sind: **keinen** `quellen-scanner` dafür starten — dem
+   Menschen stattdessen melden, dass diese Quelle technisch nicht lesbar ist (fehlende Textebene, fehlende
+   Werkzeuge `poppler`/`PyMuPDF` auf dem Host).
+3. **Parallel scannen.** Starte für jede noch nicht gescannte, lesbare Datei **einen** `quellen-scanner`-Subagenten
    (über das Agent/Task-Tool, mehrere Aufrufe in **einer** Nachricht = parallele Ausführung). Gib jedem
    Agenten genau eine Datei vor. Erwarte je eine Registerzeile (Status `GESCANNT`) plus Kurz-Mapping.
-3. **Register schreiben.** Trage die gesammelten Zeilen in `projekt/research/quellen-register.csv` ein
+4. **Register schreiben.** Trage die gesammelten Zeilen in `projekt/research/quellen-register.csv` ein
    (Hauptsession darf schreiben; achte auf eindeutige `key`s, vergib bei Kollision Suffixe a/b).
-4. **Landkarte aktualisieren.** Pflege `projekt/research/quellen-landkarte.md`: welche Quelle deckt
+5. **Landkarte aktualisieren.** Pflege `projekt/research/quellen-landkarte.md`: welche Quelle deckt
    welchen Aspekt/welche Unterfrage ab, wo sind Über-/Unterrepräsentationen.
-5. **Lücken → Suchaufträge.** Trage erkannte Abdeckungslücken in `projekt/research/suchauftraege.md`
+6. **Lücken → Suchaufträge.** Trage erkannte Abdeckungslücken in `projekt/research/suchauftraege.md`
    ein (ggf. den `rechercheplaner`-Agenten für gute Suchstrings hinzuziehen).
-6. **Sichtung durch den Menschen (Pflicht-Halt).** Lege dem Menschen das Scan-Ergebnis **kompakt zur
+7. **Sichtung durch den Menschen (Pflicht-Halt).** Lege dem Menschen das Scan-Ergebnis **kompakt zur
    Kontrolle vor und halte an**, bevor irgendetwas als endgültig gilt. Der Scanner liest die PDFs
    autonom und kann sich irren — das wird hier abgefangen, nicht erst später. Zeige pro neu gescannter
    Datei in einer knappen Tabelle:
@@ -35,7 +46,7 @@ Ziel: alle neuen, echten PDFs in `projekt/sources/` erfassen, kartieren und Lüc
    in die Landkarte (verworfene Quellen → Status `VERWORFEN` + Begründung in `projekt/decisions.md`).
    **Erst nach dieser Bestätigung weitermachen.** (Dies ist kein formales Tor wie TOR 1–4, sondern ein
    leichter Korrektur-Halt; die `CITABLE`-Freigabe folgt separat über den `quellenpruefer`.)
-7. **Status.** Aktualisiere die Quellen-Zähler in `projekt/status.md`.
+8. **Status.** Aktualisiere die Quellen-Zähler in `projekt/status.md`.
 
 ## Hinweise
 

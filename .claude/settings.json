@@ -16,6 +16,7 @@
   "permissions": {
     "allow": [
       "Bash(python \"$CLAUDE_PROJECT_DIR/.claude/hooks/validate-citations.py\":*)",
+      "Bash(python \"$CLAUDE_PROJECT_DIR/.claude/scripts/pdf-text-sidecar.py\":*)",
       "Bash(pandoc:*)"
     ]
   }

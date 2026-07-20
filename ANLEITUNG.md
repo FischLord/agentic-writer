@@ -40,6 +40,11 @@ Ablauf.
 Du musst dir nichts merken: Wenn du nicht weiterweißt, schreib einfach in eigenen Worten, was du
 willst (z. B. „Wo stehen wir gerade?" oder „Lass uns mit Kapitel 2 anfangen").
 
+> **Lieber klicken statt tippen?** Falls im Projektordner ein Unterordner `gui/` liegt: Dort gibt es
+> eine Weboberfläche für genau dasselbe System — Doppelklick auf `gui/Cockpit-starten.bat` öffnet ein
+> Fenster im Browser mit Knöpfen statt Chat-Befehlen, ganz ohne dieses Kapitel lesen zu müssen. Details
+> in `gui/LIESMICH.md`. Ist der Ordner nicht da, gilt einfach diese Anleitung.
+
 **Nichts geht verloren.** Auch wenn du den Computer ausschaltest: Der gesamte Stand liegt in
 Dateien. Beim nächsten Mal genügt „**Wo stehen wir?**" — das System schaut in seine Fortschritts-
 Datei (`status.md`) und macht dort weiter, wo ihr aufgehört habt.
@@ -52,6 +57,11 @@ Das machst du nur **einmal** pro Arbeit.
 
 **a) Pandoc** — das kleine Hilfsprogramm, das am Ende das Word-Dokument erzeugt — ist bereits
 installiert. ✅ (Falls eine Meldung kommt, es fehle: Programm einmal neu starten.)
+
+**a2) PDFs lesbar machen.** Damit das System deine hochgeladenen PDFs später tatsächlich lesen kann
+(bei `/scan-quellen`), braucht dein Computer eines von zwei kleinen Zusatzprogrammen: `poppler` oder
+`PyMuPDF`. Prüfe das nicht extra vorab — wenn eines fehlt, sagt dir das System das beim ersten Quellen-
+Einlesen von selbst, mit einer klaren Installationsanweisung, statt einfach zu raten, was im PDF steht.
 
 **b) Den Leitfaden deiner Hochschule bereitlegen.** Such das Dokument deiner Hochschule/deines
 Lehrstuhls heraus, in dem die Vorgaben stehen (Zitierweise, Seitenzahl/Umfang, Schriftart,

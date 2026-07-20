@@ -109,29 +109,84 @@ export const PORT = Number(process.env.PORT || 4173)
 // bedienen. Diese Helfer sind bewusst rein (kein I/O), damit sie einzeln testbar sind und an
 // genau einer Stelle definiert werden — index.mjs (HTTP + WebSocket) nutzt sie beidseitig.
 
-/** Die erlaubten Ursprünge zustandsaendernder Anfragen: nur der eigene lokale Server. */
+// Optionaler, opt-in Test-/Deployment-Schalter: eine ZUSAETZLICHE erlaubte Herkunft (Origin+Host),
+// z. B. fuer einen Reverse-Proxy oder einen Browser in einem Container (host.docker.internal). LEER
+// im Standard -> die Loopback-Haertung bleibt unveraendert. Beispiel:
+//   GUI_EXTRA_ORIGIN=http://host.docker.internal:4173
+//
+// Ueber new URL(...).origin normalisiert (nicht der rohe ENV-String): das gleicht Gross-/Klein-
+// schreibung des Hostnamens an das an, was ein echter Browser im Origin-Header sendet (WHATWG-URLs
+// senken ASCII-Hostnamen verbindlich). Ohne diese Normalisierung waere GUI_EXTRA_ORIGIN=http://Foo:4173
+// fuer JEDEN echten Browser-Request wirkungslos, weil der exakte Stringvergleich in erlaubteOrigins()
+// gegen den (immer kleingeschriebenen) Origin-Header nie traefe.
+const EXTRA_ORIGIN = normalisiereOrigin((process.env.GUI_EXTRA_ORIGIN || '').trim())
+
+function normalisiereOrigin(roh) {
+  if (!roh) return ''
+  try { return new URL(roh).origin } catch { return '' }
+}
+
+/** Entfernt eine evtl. umschliessende IPv6-Klammer ([::1] -> ::1), sonst unveraendert. Haelt
+ * Hostnamen-Vergleiche unabhaengig davon konsistent, ob sie aus einer geparsten URL (behaelt Klammern)
+ * oder aus einem rohen Host-Header (hostnameVon() unten, entfernt Klammern beim Parsen) stammen. */
+function ohneKlammern(host) {
+  return host && host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+}
+
+/** Hostname UND Port der konfigurierten Zusatz-Herkunft, getrennt und klammerfrei — fuer den
+ * Host-Vergleich auf Routen ohne Origin-Pflicht (siehe istErlaubteHerkunft). Ohne den Port wuerde der
+ * konfigurierte Hostname auf JEDEM Port akzeptiert, nicht nur dem in GUI_EXTRA_ORIGIN genannten. */
+function extraHostUndPort() {
+  if (!EXTRA_ORIGIN) return null
+  try {
+    const u = new URL(EXTRA_ORIGIN)
+    return { host: ohneKlammern(u.hostname), port: u.port || (u.protocol === 'https:' ? '443' : '80') }
+  } catch {
+    return null
+  }
+}
+
+/** Die erlaubten Ursprünge zustandsaendernder Anfragen: nur der eigene lokale Server (plus optional
+ * eine per GUI_EXTRA_ORIGIN freigegebene Zusatz-Herkunft). */
 export function erlaubteOrigins(port = PORT) {
-  return [`http://localhost:${port}`, `http://127.0.0.1:${port}`, `http://[::1]:${port}`]
+  const basis = [`http://localhost:${port}`, `http://127.0.0.1:${port}`, `http://[::1]:${port}`]
+  if (EXTRA_ORIGIN) basis.push(EXTRA_ORIGIN)
+  return basis
+}
+
+/** Extrahiert den reinen Hostnamen aus einem Host-Header (ggf. mit Port / IPv6 in Klammern). */
+function hostnameVon(host) {
+  if (!host) return null
+  if (host.startsWith('[')) {
+    // IPv6 in Klammern, z. B. [::1]:4173
+    const zu = host.indexOf(']')
+    return zu === -1 ? null : host.slice(1, zu)
+  }
+  if (host.includes(':')) return host.slice(0, host.lastIndexOf(':'))
+  return host
+}
+
+/** Extrahiert den Port aus einem Host-Header (ggf. mit IPv6 in Klammern). Fehlt er, gilt per
+ * HTTP-Konvention der Standardport der (hier stets Klartext-)Verbindung. */
+function portVon(host) {
+  if (!host) return null
+  if (host.startsWith('[')) {
+    const zu = host.indexOf(']')
+    if (zu === -1) return null
+    const rest = host.slice(zu + 1)
+    return rest.startsWith(':') ? rest.slice(1) : '80'
+  }
+  const i = host.lastIndexOf(':')
+  return i === -1 ? '80' : host.slice(i + 1)
 }
 
 /**
  * Ist `host` (Host-Header, ggf. mit Port) eine Loopback-Adresse? Der Hostname allein traegt den
  * Schutz gegen DNS-Rebinding (eine fremde Domain, die auf 127.0.0.1 zeigt, kommt hier durch das
- * Raster). Der Port wird bewusst NICHT auf einen festen Wert gebunden — der exakte Ursprung inkl.
- * Port ist bereits ueber die Origin-Allowlist gepinnt, und ein fester Port-Zwang wuerde nur die
- * Ephemeral-Ports von Tests/alternativen Startports grundlos aussperren.
+ * Raster). Der Port wird bewusst NICHT auf einen festen Wert gebunden.
  */
 function istLoopbackHost(host) {
-  if (!host) return false
-  let name = host
-  if (host.startsWith('[')) {
-    // IPv6 in Klammern, z. B. [::1]:4173
-    const zu = host.indexOf(']')
-    if (zu === -1) return false
-    name = host.slice(1, zu)
-  } else if (host.includes(':')) {
-    name = host.slice(0, host.lastIndexOf(':'))
-  }
+  const name = hostnameVon(host)
   return name === 'localhost' || name === '127.0.0.1' || name === '::1'
 }
 
@@ -152,8 +207,12 @@ function istLoopbackHost(host) {
 export function istErlaubteHerkunft({ origin, host } = {}, port = PORT, { verlangeOrigin = false } = {}) {
   if (verlangeOrigin && !origin) return false
   if (origin && !erlaubteOrigins(port).includes(origin)) return false
-  if (!istLoopbackHost(host)) return false
-  return true
+  if (istLoopbackHost(host)) return true
+  // Zusatz-Herkunft: Hostname UND Port muessen zur Konfiguration passen (Loopback bleibt bewusst
+  // portoffen, siehe istLoopbackHost — hier nicht, weil GUI_EXTRA_ORIGIN gezielt genau EINEN externen
+  // Endpunkt freigeben soll, keinen beliebigen Port auf diesem Hostnamen).
+  const extra = extraHostUndPort()
+  return !!extra && hostnameVon(host) === extra.host && portVon(host) === extra.port
 }
 
 /**

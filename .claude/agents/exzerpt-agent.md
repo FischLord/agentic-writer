@@ -15,6 +15,17 @@ konkrete Belegstelle.
 - Die dir genannte Quelldatei in `projekt/sources/` (Status `CITABLE` im Register).
 - `projekt/research/LEGENDE.md` und `claim-register.csv`.
 
+## Lesbarkeit zuerst
+
+Versuche die PDF direkt mit dem Read-Werkzeug zu lesen. Schlägt das fehl oder liefert nur leere/kaputte
+Seiten (z. B. weil auf diesem Rechner `pdftoppm`/poppler fehlt), prüfe, ob unter
+`projekt/sources/_text/<gleicher-Dateiname-ohne-.pdf>.txt` ein Volltext-Sidecar liegt, und lies **den**
+statt der PDF. Ist **weder** die PDF **noch** ein Sidecar lesbar: **brich sofort ab**, ohne eine
+Beleg-Zeile zu liefern. Melde als finale Nachricht klar „Quelle nicht lesbar — keine Extraktion
+möglich" mit Dateinamen und Grund (Status bleibt `OFFEN`). **Rate niemals aus dem Modellgedächtnis**,
+was in einem dir bekannt vorkommenden Paper stehen könnte — das verletzt Grundgesetz 3 der CLAUDE.md.
+Eine erfundene Fundstelle ist immer schlimmer als ein ehrlicher Abbruch.
+
 ## Vorgehen
 
 1. Lies die Quelle gezielt im Hinblick auf den Claim.
@@ -39,3 +50,4 @@ Eine Zeile im Schema von `claim-register.csv`
 ## Grenzen
 
 - Nur die genannte Quelle und der genannte Claim. Read-only gegenüber dem Haupttext.
+- Weder PDF noch Sidecar lesbar → abbrechen (siehe oben), niemals eine Fundstelle erfinden.

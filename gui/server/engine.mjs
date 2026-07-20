@@ -28,6 +28,78 @@ import { torPrueferFuer } from './tor-pruefer.mjs'
 // (und teuer). Nach Erreichen der Grenze endet der Lauf ehrlich auf FEHLER statt still auf FERTIG.
 const MAX_FORTSETZUNGEN = 6
 
+// Schutz gegen einen Lauf, der INNERHALB einer einzigen query() nie zu einem sauberen Ende kommt.
+// Beobachtet im Thesis-Testlauf (B-1, gui/TESTLAUF-BEFUNDE.md): der /kapitel-Orchestrator oszillierte
+// nach den Reviews zwischen schreibagent und zitations-pruefer auf claim-register.csv, der
+// Tokenverbrauch stieg von ~1,3 Mio. auf ~8,8 Mio. — MAX_FORTSETZUNGEN greift hier NICHT, weil das
+// bereits alles EIN Turn ist (der Motor bekommt gar keine Gelegenheit, zwischen Turns zu deckeln).
+// Zwei unabhaengige, fuer sich hinreichende Signale gegen genau dieses Muster:
+//   - Token-Deckel: harte Obergrenze pro Turn, deutlich ueber jedem beobachteten regulaeren Kapitel-Turn.
+//   - Wiederholungs-Erkennung: dieselbe schreibende/aufrufende Aktion (Write/Edit einer Datei, Task an
+//     denselben Subagenten) taucht zu oft in einem gleitenden Fenster der juengsten Werkzeugaufrufe auf
+//     -> Oszillation statt Fortschritt. Lesezugriffe (Read/Grep/Glob) zaehlen bewusst nicht mit, die
+//     wiederholen sich auch in gesunden Laeufen legitim oft.
+const MAX_TOKENS_PRO_TURN = 4_000_000
+const WIEDERHOLUNGS_FENSTER = 24
+const WIEDERHOLUNGS_SCHWELLE = 6
+
+/** Beobachtet einen laufenden Turn und liefert einen Abbruchgrund, sobald Token- oder
+ * Wiederholungs-Deckel ueberschritten sind — sonst null. Reiner, isoliert testbarer Zustand pro Turn. */
+function neuerLoopWaechter() {
+  let tokenSumme = 0
+  const verlauf = []
+  return function pruefe(ev) {
+    if (ev.art === 'usage') {
+      tokenSumme += (ev.input || 0) + (ev.output || 0)
+      if (tokenSumme > MAX_TOKENS_PRO_TURN) {
+        return (
+          `Abgebrochen: Token-Budget fuer einen einzelnen Zug ueberschritten ` +
+          `(${(tokenSumme / 1e6).toFixed(1)} Mio.). Vermutlich eine Oszillationsschleife (siehe B-1).`
+        )
+      }
+    } else if (ev.art === 'werkzeug') {
+      const signatur = werkzeugSignatur(ev)
+      if (signatur) {
+        verlauf.push(signatur)
+        if (verlauf.length > WIEDERHOLUNGS_FENSTER) verlauf.shift()
+        const anzahl = verlauf.filter((s) => s === signatur).length
+        if (anzahl >= WIEDERHOLUNGS_SCHWELLE) {
+          return (
+            `Abgebrochen: dieselbe Aktion (${signatur}) wiederholte sich ${anzahl}x in den ` +
+            `letzten ${verlauf.length} Werkzeugaufrufen — vermutlich eine Endlosschleife.`
+          )
+        }
+      }
+    }
+    return null
+  }
+}
+
+/**
+ * Signatur fuer die Wiederholungs-Erkennung. Nutzt die inhaltsbewusste `rohSignatur` aus stream.mjs
+ * (Hash von old_string/new_string bzw. Task-description), falls vorhanden — sonst faellt eine
+ * pfadbasierte Naeherung auf reinen Pfad/Subagent-Typ zurueck (Kompatibilitaet zu Fake-SDK-Messages
+ * ohne rohSignatur, z.B. in aelteren Tests).
+ *
+ * Ohne Inhaltsbezug bricht der Waechter legitime Muster faelschlich ab: 16 parallele Task-Aufrufe
+ * an denselben Subagenten-Typ (z.B. /scan-quellen) oder viele sequentielle, inhaltlich verschiedene
+ * Edits derselben Datei (z.B. 24 Claim-Zeilen in claim-register.csv — ironischerweise genau die
+ * Datei der echten B-1-Oszillation). Erst der Inhalt unterscheidet "24x verschiedene Zeile angehaengt"
+ * (kein Alarm) von "6x dieselbe Aenderung wiederholt" (echte Schleife).
+ */
+function werkzeugSignatur(ev) {
+  if (ev.rohSignatur) return ev.rohSignatur
+  if (ev.name === 'Write' || ev.name === 'Edit') return `${ev.name}:${ev.input}`
+  if (ev.name === 'Task') return `Task:${ev.subagentType || ev.input}`
+  return null
+}
+
+/** Zustaende, aus denen ein Lauf nicht mehr in einen echten neuen SDK-Turn zurueckversetzt werden
+ * darf — sonst koennte ein veralteter Browser-Tab oder ein doppelter Klick einen laengst beendeten
+ * Lauf per resume wiederbeleben (echte Kosten, echte Schreibzugriffe auf ein schon abgeschlossenes
+ * Kapitel). Siehe torEntscheidung()/nachricht(). */
+const TERMINAL_ZUSTAENDE = new Set([runs.ZUSTAND.FERTIG, runs.ZUSTAND.FEHLER, runs.ZUSTAND.ABGEBROCHEN])
+
 export class Engine extends EventEmitter {
   /**
    * @param queryFn  die SDK-query-Funktion. Standardmaessig das echte SDK; Tests reichen einen
@@ -135,6 +207,11 @@ export class Engine extends EventEmitter {
     try {
       const run = await runs.findRun(runId)
       if (!run) throw new Error('Lauf unbekannt.')
+      // Ein laengst beendeter Lauf (FERTIG/FEHLER/ABGEBROCHEN) darf NIE per Tor-Entscheidung wieder
+      // in einen echten neuen SDK-Turn zurueckversetzt werden — sonst wuerde ein veralteter Tab oder
+      // ein doppelter Klick einen abgeschlossenen Lauf per resume wiederbeleben (echte Kosten, echte
+      // Schreibzugriffe auf ein schon fertiges Kapitel).
+      if (TERMINAL_ZUSTAENDE.has(run.zustand)) throw new Error('Dieser Lauf ist bereits beendet.')
       // Ein abbrechen(runId) im await-Fenster hat bereits ABGEBROCHEN gesetzt -> still aussteigen,
       // NICHT auf LAEUFT ueberschreiben, KEINEN Turn starten. aktiv ist dann schon null (kein entriegele noetig).
       if (!this._reservierungGiltNoch(reservierung)) return
@@ -164,6 +241,8 @@ export class Engine extends EventEmitter {
     try {
       const run = await runs.findRun(runId)
       if (!run) throw new Error('Lauf unbekannt.')
+      // Siehe torEntscheidung(): ein beendeter Lauf darf nicht per Chat-Nachricht wiederbelebt werden.
+      if (TERMINAL_ZUSTAENDE.has(run.zustand)) throw new Error('Dieser Lauf ist bereits beendet.')
       // Abbruch im await-Fenster hat schon ABGEBROCHEN gesetzt -> still aussteigen (kein LAEUFT, kein Turn).
       if (!this._reservierungGiltNoch(reservierung)) return
       this._sichereTorPruefer(run)
@@ -183,6 +262,14 @@ export class Engine extends EventEmitter {
     }
     this.torPruefer.delete(runId)
     this.fortsetzungen.delete(runId)
+    // Idempotenz-Wache: ein Lauf, der zwischenzeitlich (z.B. durch den Loop-Waechter oder ein
+    // reguläres Ende) bereits terminal ist, darf nicht nachtraeglich auf ABGEBROCHEN ueberschrieben
+    // werden — sonst kann ein verspaeteter/doppelter Abbrechen-Request ein zweites, widerspruechliches
+    // lauf_ende erzeugen (z.B. FEHLER gefolgt von ABGEBROCHEN fuer denselben Lauf). Schliesst KEIN
+    // Sub-Millisekunden-Wettrennen (kein Lock), deckt aber den ueberwiegenden Fall ab: der Lauf ist zum
+    // Zeitpunkt dieses Aufrufs schon fertig, egal ob normal beendet oder vom Waechter gestoppt.
+    const frisch = await runs.findRun(runId)
+    if (frisch && TERMINAL_ZUSTAENDE.has(frisch.zustand)) return
     await runs.beenden(runId, runs.ZUSTAND.ABGEBROCHEN)
     this.emit('ereignis', runId, { art: 'abgebrochen' })
     this.emit('ereignis', runId, { art: 'lauf_ende', zustand: runs.ZUSTAND.ABGEBROCHEN })
@@ -200,21 +287,53 @@ export class Engine extends EventEmitter {
     if (run.sessionId) options.resume = run.sessionId
 
     let letzterFehler = false
+    // Gesetzt, wenn WIR den Turn wegen Token-/Loop-Deckel abgebrochen haben (nicht der Mensch via
+    // abbrechen()). Per break aus der Schleife geholt, NICHT per Exception: ob abort.abort() den
+    // SDK-Iterator zum Werfen bringt oder er sich still per return() beendet, ist Implementierungsdetail
+    // der SDK-Version — beide Faelle muessen zum selben, sauberen FEHLER-Ende fuehren.
+    let waechterGrund = null
+    const pruefeWaechter = neuerLoopWaechter()
     try {
       const q = this._query({ prompt, options })
-      for await (const msg of q) {
+      turnSchleife: for await (const msg of q) {
         for (const ev of uebersetze(msg)) {
           if (ev.art === 'init' && ev.sessionId) await runs.setSession(run.id, ev.sessionId)
           if (ev.art === 'ende') letzterFehler = ev.fehler
           this.emit('ereignis', run.id, ev)
+          if (!waechterGrund) {
+            waechterGrund = pruefeWaechter(ev)
+            if (waechterGrund) {
+              abort.abort()
+              break turnSchleife
+            }
+          }
         }
       }
     } catch (e) {
-      if (abort.signal.aborted) return // bewusst abgebrochen — abbrechen() hat schon aufgeraeumt
+      if (abort.signal.aborted && !waechterGrund) return // bewusst vom Menschen abgebrochen — abbrechen() hat schon aufgeraeumt
+      if (!waechterGrund) {
+        this.aktiv = null
+        this.torPruefer.delete(run.id)
+        this.fortsetzungen.delete(run.id)
+        await runs.beenden(run.id, runs.ZUSTAND.FEHLER, String(e?.message || e))
+        this.emit('ereignis', run.id, { art: 'fehler', text: String(e?.message || e) })
+        this.emit('ereignis', run.id, { art: 'lauf_ende', zustand: runs.ZUSTAND.FEHLER })
+        return
+      }
+      // waechterGrund ist gesetzt: der Iterator hat beim abort.abort() zusaetzlich geworfen — unten
+      // EINHEITLICH behandelt (egal ob geworfen oder per break sauber verlassen).
+    }
+
+    if (waechterGrund) {
+      // Ein paralleles abbrechen() kann im selben Moment gewonnen haben (this.aktiv zeigt dann nicht
+      // mehr auf UNSERE Reservierung) — dann hat es bereits aufgeraeumt und ABGEBROCHEN persistiert;
+      // wir duerfen das nicht mit einem zweiten lauf_ende (FEHLER) ueberschreiben.
+      if (this.aktiv?.abort !== abort) return
       this.aktiv = null
       this.torPruefer.delete(run.id)
-      await runs.beenden(run.id, runs.ZUSTAND.FEHLER, String(e?.message || e))
-      this.emit('ereignis', run.id, { art: 'fehler', text: String(e?.message || e) })
+      this.fortsetzungen.delete(run.id)
+      await runs.beenden(run.id, runs.ZUSTAND.FEHLER, waechterGrund)
+      this.emit('ereignis', run.id, { art: 'fehler', text: waechterGrund })
       this.emit('ereignis', run.id, { art: 'lauf_ende', zustand: runs.ZUSTAND.FEHLER })
       return
     }

@@ -10,6 +10,11 @@ Die wissenschaftliche Verantwortung bleibt beim Menschen. Details siehe `CLAUDE.
 
 > **Neu hier und nicht technisch?** → Lies **`ANLEITUNG.md`**: eine Schritt-für-Schritt-Bedienung in
 > Alltagssprache, ganz ohne Vorkenntnisse. Diese README ist die technische Kurzfassung.
+>
+> **Noch weniger technisch — lieber klicken statt tippen?** → `gui/` ist ein lokales Web-Cockpit über
+> genau dasselbe System: Doppelklick auf `gui/Cockpit-starten.bat` öffnet eine Weboberfläche im Browser,
+> kein Terminal, keine Dateisystem-Bedienung nötig. Details in `gui/LIESMICH.md`. (Nur auf Branches mit
+> dem GUI-Feature vorhanden, nicht auf `main`.)
 
 ## Was ist was?
 
@@ -19,12 +24,19 @@ Die wissenschaftliche Verantwortung bleibt beim Menschen. Details siehe `CLAUDE.
 - `.claude/skills/` — die Bedienoberfläche: `/vorgaben`, `/stilprofil`, `/scan-quellen`, `/pruefe-quellen`, `/kapitel`, `/ueberarbeiten`, `/preview`, `/build-final`, `/neue-arbeit`.
 - `.claude/hooks/` — `guard-writes.py` (erzwingt Schreibregeln) und `validate-citations.py` (Build-Gate).
 - `projekt/` — der Inhalt der **aktuellen** Arbeit. `status.md` zeigt jederzeit, wo es steht.
+- `gui/` — optionales Web-Cockpit über dasselbe System, für Laien ohne Terminal (siehe oben).
 
 ## Voraussetzungen
 
 - [Claude Code](https://code.claude.com/docs).
 - Python 3 (für die Hooks) — **als `python` im PATH** (nicht nur `python3`; unter Windows ist `python3`
   oft der Microsoft-Store-Stub, der die Hooks nicht ausführt). Test: `python --version`.
+- **`poppler` (liefert `pdftotext`/`pdftoppm`) ODER das Python-Paket `PyMuPDF`** — mindestens eines von
+  beiden, damit Agenten PDF-Quellen tatsächlich lesen können (`/scan-quellen`, `/pruefe-quellen`). Ohne
+  beides bricht das System bei jeder Quelle sauber mit „technisch nicht lesbar" ab (siehe
+  `.claude/scripts/pdf-text-sidecar.py`), statt zu raten — aber es kommt dann nicht voran. Installation
+  z. B. `winget install poppler` (Windows) / `brew install poppler` / `apt install poppler-utils`, oder
+  `pip install pymupdf`.
 - **Pandoc** (für `/preview` und `/build-final`) — separat installieren, z. B.
   `winget install --id JohnMacFarlane.Pandoc` (Windows) bzw. `brew install pandoc` / `apt install
   pandoc`. Die Skills melden freundlich, falls Pandoc fehlt.

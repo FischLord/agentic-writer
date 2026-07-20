@@ -36,6 +36,13 @@ function fakeQuery(messagesProTurn) {
 const initMsg = (sid = 'sess-1') => ({ type: 'system', subtype: 'init', session_id: sid, model: 'm', slash_commands: [], agents: [] })
 const textMsg = (t) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } })
 const resultMsg = (fehler = false) => ({ type: 'result', subtype: fehler ? 'error' : 'success', is_error: fehler, duration_ms: 100, num_turns: 1, total_cost_usd: 0.01 })
+/** Eine Assistant-Message mit einem Werkzeugaufruf und optional Token-Verbrauch — fuer die
+ * Waechter-Tests (Token-Deckel / Wiederholungs-Erkennung), die uebersetze() genauso durchlaufen wie
+ * echte SDK-Messages. */
+const toolMsg = (name, input, usage = null) => ({
+  type: 'assistant',
+  message: { role: 'assistant', content: [{ type: 'tool_use', name, input }], usage },
+})
 
 function sammle(engine) {
   const ev = []
@@ -345,6 +352,188 @@ test('Finding: abbrechen() im await-Fenster von torEntscheidung gewinnt (kein ne
   const enden = ev.filter((e) => e.art === 'lauf_ende')
   assert.equal(enden.length, 1) // genau EIN Lauf-Ende ...
   assert.equal(enden[0].zustand, 'ABGEBROCHEN') // ... und zwar ABGEBROCHEN
+})
+
+// ---------------------------------------------------------------- B-1: Waechter gegen Oszillation INNERHALB eines Turns
+
+test('Waechter: Token-Deckel bricht eine Schleife INNERHALB eines Turns ab (FEHLER, nicht FERTIG)', async () => {
+  // Der Fake-Turn wuerde OHNE Waechter regulaer mit resultMsg(false) -> FERTIG enden. Der kumulierte
+  // Verbrauch (2x 3 Mio.) reisst den 4-Mio.-Deckel VOR dem dritten Tool-Aufruf/result -> die Schleife
+  // wird per break verlassen, der Fake-Generator liefert die restlichen Messages nie.
+  const engine = new Engine(
+    fakeQuery(() => [
+      initMsg('sess-budget'),
+      toolMsg('Read', { file_path: 'quelle.pdf' }, { output_tokens: 3_000_000 }),
+      toolMsg('Read', { file_path: 'quelle.pdf' }, { output_tokens: 3_000_000 }),
+      resultMsg(false),
+    ]),
+  )
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  assert.equal(ende.zustand, 'FEHLER')
+  assert.ok(ev.some((e) => e.art === 'fehler' && /Token-Budget/.test(e.text)))
+  assert.equal(ev.some((e) => e.art === 'ende'), false) // result-Message wurde nie erreicht
+  assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
+  assert.equal(engine.istBeschaeftigt(), false)
+})
+
+test('Waechter: Wiederholungs-Erkennung bricht eine Oszillationsschleife ab (FEHLER, nicht FERTIG)', async () => {
+  // Nachbildung von B-1 aus TESTLAUF-BEFUNDE.md: derselbe Edit auf claim-register.csv wiederholt sich.
+  const editAufRegister = () => toolMsg('Edit', { file_path: 'projekt/research/claim-register.csv' })
+  const engine = new Engine(
+    fakeQuery(() => [initMsg('sess-loop'), ...Array.from({ length: 6 }, editAufRegister), resultMsg(false)]),
+  )
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K2', kapitel: 2 })
+  await engine.starte(run, '/kapitel 2', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  assert.equal(ende.zustand, 'FEHLER')
+  assert.ok(ev.some((e) => e.art === 'fehler' && /claim-register\.csv/.test(e.text)))
+  assert.equal(ev.some((e) => e.art === 'ende'), false) // result-Message wurde nie erreicht
+  assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
+  assert.equal(engine.istBeschaeftigt(), false)
+})
+
+test('Waechter: normale Arbeit (verschiedene Dateien, moderater Verbrauch) loest NICHTS aus', async () => {
+  const engine = new Engine(
+    fakeQuery(() => [
+      initMsg('sess-normal'),
+      toolMsg('Edit', { file_path: 'projekt/chapters/02-grundlagen.md' }, { output_tokens: 5_000 }),
+      toolMsg('Write', { file_path: 'projekt/reviews/kapitel-02-stil.md' }, { output_tokens: 5_000 }),
+      toolMsg('Edit', { file_path: 'projekt/research/claim-register.csv' }, { output_tokens: 5_000 }),
+      textMsg('fertig'),
+      resultMsg(false),
+    ]),
+  )
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K2', kapitel: 2 })
+  await engine.starte(run, '/kapitel 2', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  assert.equal(ende.zustand, 'FERTIG')
+  assert.equal(ev.some((e) => e.art === 'fehler'), false)
+})
+
+test('Waechter: 16 parallele Task-Aufrufe an denselben Subagenten-Typ mit verschiedenem Ziel loesen NICHTS aus', async () => {
+  // Genau das dokumentierte /scan-quellen-Muster (SKILL.md: "mehrere Aufrufe in einer Nachricht =
+  // parallele Ausfuehrung"). Vor der Content-Signatur brach das beim 6. Aufruf faelschlich ab.
+  const scan = (i) => toolMsg('Task', { subagent_type: 'quellen-scanner', description: `Scanne quelle-${i}.pdf` })
+  const engine = new Engine(
+    fakeQuery(() => [initMsg('sess-fanout'), ...Array.from({ length: 16 }, (_, i) => scan(i)), resultMsg(false)]),
+  )
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen sichten' })
+  await engine.starte(run, '/scan-quellen', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  assert.equal(ende.zustand, 'FERTIG')
+  assert.equal(ev.some((e) => e.art === 'fehler'), false)
+  assert.equal(ev.filter((e) => e.art === 'werkzeug').length, 16) // alle 16 kamen durch, keiner abgebrochen
+})
+
+test('Waechter: 24 sequentielle, inhaltlich verschiedene Edits derselben Datei loesen NICHTS aus', async () => {
+  // Genau das dokumentierte /kapitel-Muster: eine Claim-Zeile nach der anderen in dieselbe Datei
+  // (claim-register.csv — ironischerweise dieselbe Datei wie die echte B-1-Oszillation). Vor der
+  // Content-Signatur brach das beim 6. Eintrag faelschlich ab.
+  const claimEintrag = (i) =>
+    toolMsg('Edit', {
+      file_path: 'projekt/research/claim-register.csv',
+      old_string: `Ende der Tabelle Zeile ${i}`,
+      new_string: `K02-C${i},2,"Claim Nr. ${i}",quelle${i},direkt,"S. ${i}","Zitat ${i}",BELEGT`,
+    })
+  const engine = new Engine(
+    fakeQuery(() => [initMsg('sess-claims'), ...Array.from({ length: 24 }, (_, i) => claimEintrag(i)), resultMsg(false)]),
+  )
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K2', kapitel: 2 })
+  await engine.starte(run, '/kapitel 2', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  assert.equal(ende.zustand, 'FERTIG')
+  assert.equal(ev.some((e) => e.art === 'fehler'), false)
+  assert.equal(ev.filter((e) => e.art === 'werkzeug').length, 24)
+})
+
+// ---------------------------------------------------------------- Release-Review: Race/Zombie-Funde
+
+test('abbrechen() auf einen bereits FERTIG beendeten Lauf ueberschreibt den Zustand NICHT und erzeugt kein zweites lauf_ende', async () => {
+  const engine = new Engine(fakeQuery(() => [initMsg(), textMsg('fertig'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal((await runs.findRun(run.id)).zustand, 'FERTIG')
+
+  await engine.abbrechen(run.id) // verspaeteter/doppelter Abbrechen-Request auf einen laengst fertigen Lauf
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal((await runs.findRun(run.id)).zustand, 'FERTIG') // NICHT auf ABGEBROCHEN ueberschrieben
+  assert.equal(ev.filter((e) => e.art === 'lauf_ende').length, 1) // weiterhin genau EIN lauf_ende
+})
+
+test('torEntscheidung() auf einen bereits FERTIG beendeten Lauf startet KEINEN neuen Turn (wirft stattdessen)', async () => {
+  let queries = 0
+  const engine = new Engine(function () {
+    queries++
+    return (async function* () {
+      yield initMsg()
+      yield textMsg('fertig')
+      yield resultMsg(false)
+    })()
+  })
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal(queries, 1)
+
+  await assert.rejects(() => engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' }))
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(queries, 1) // kein zweiter, echter SDK-Turn fuer einen laengst beendeten Lauf
+  assert.equal((await runs.findRun(run.id)).zustand, 'FERTIG')
+  assert.equal(engine.istBeschaeftigt(), false)
+})
+
+test('nachricht() auf einen bereits FEHLER beendeten Lauf startet KEINEN neuen Turn (wirft stattdessen)', async () => {
+  let queries = 0
+  const engine = new Engine(function () {
+    queries++
+    return (async function* () {
+      yield initMsg()
+      yield resultMsg(true)
+    })()
+  })
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
+  assert.equal(queries, 1)
+
+  await assert.rejects(() => engine.nachricht(run.id, 'weiter bitte'))
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(queries, 1)
+  assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
+})
+
+test('fortsetzungen-Map leakt nicht, wenn ein fortgesetzter Turn mit einer echten Exception endet', async () => {
+  // Turn 1 meldet {fortsetzen:true} -> fortsetzungen.set(run.id, 1). Turn 2 wirft eine echte Exception
+  // (kein Waechter-Fall) -> muss die Map trotzdem leeren, nicht nur bei Waechter-/Nachbearbeitungs-Enden.
+  let turn = 0
+  const engine = new Engine(function () {
+    turn++
+    if (turn === 1) return (async function* () { yield initMsg(); yield textMsg('x'); yield resultMsg(false) })()
+    return (async function* () { yield initMsg(); throw new Error('SDK-Netzwerkfehler') })()
+  })
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K', kapitel: 9 })
+  await engine.starte(run, '/kapitel 9', async () => (turn === 1 ? { fortsetzen: true } : null))
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal((await runs.findRun(run.id)).zustand, 'FEHLER')
+  assert.equal(engine.fortsetzungen.has(run.id), false)
 })
 
 test('Finding 7 (Reconnect): Ereignisse tragen monoton steigende seq; verlaufFuer liefert eine Kopie', async () => {

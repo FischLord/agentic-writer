@@ -17,6 +17,12 @@ das.
 
 ## Prüfkriterien
 
+0. **Lesbarkeit**: Versuche die PDF direkt mit dem Read-Werkzeug zu lesen. Schlägt das fehl (z. B. weil
+   auf diesem Rechner `pdftoppm`/poppler fehlt), prüfe `projekt/sources/_text/<Dateiname-ohne-.pdf>.txt`
+   und lies **den** Sidecar. Ist **weder** PDF **noch** Sidecar lesbar: **niemals `CITABLE`** setzen —
+   lass die Quelle auf `GESCANNT`/`GEPRUEFT` mit der Rückfrage „technisch nicht lesbar, Grund: …". Rate
+   nie aus dem Modellgedächtnis über Inhalt oder Eignung eines dir bekannt vorkommenden Papers
+   (Grundgesetz 3 der CLAUDE.md).
 1. **Existenz**: Liegt die Datei wirklich in `sources/`? Ohne Datei nie `CITABLE`.
 2. **Identität**: Stimmen bibliografische Daten und Zitierschlüssel? Halte die **Auflage/Ausgabe** fest
    (Spalte `auflage`) — die Seitenzahlen späterer Exzerpte hängen davon ab.

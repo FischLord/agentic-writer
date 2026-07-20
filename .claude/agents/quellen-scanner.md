@@ -15,6 +15,17 @@ gerichtet). Lies das PDF tatsächlich; arbeite nur mit dem, was darin steht.
 - `projekt/planning/forschungsfrage.md` — woran misst sich Relevanz?
 - `projekt/research/LEGENDE.md` — Registerspalten und Status.
 
+## Lesbarkeit zuerst
+
+Versuche die PDF direkt mit dem Read-Werkzeug zu lesen. Schlägt das fehl oder liefert nur leere/kaputte
+Seiten (z. B. weil auf diesem Rechner `pdftoppm`/poppler fehlt), prüfe, ob unter
+`projekt/sources/_text/<gleicher-Dateiname-ohne-.pdf>.txt` ein Volltext-Sidecar liegt, und lies **den**
+statt der PDF. Ist **weder** die PDF **noch** ein Sidecar lesbar: **brich sofort ab**, ohne eine
+Registerzeile zu liefern. Melde stattdessen als finale Nachricht klar „Quelle nicht lesbar — kein Scan
+möglich" mit Dateinamen und Grund. **Rate niemals aus dem Modellgedächtnis**, was in einem dir bekannt
+vorkommenden Paper stehen könnte — das verletzt Grundgesetz 3 der CLAUDE.md (Quellen werden nie
+erfunden). Kein Mapping ohne echte Lektüre einer der beiden Quellen (PDF oder Sidecar).
+
 ## Vorgehen
 
 1. Bibliografische Daten erfassen: Autor(en), Jahr, **Auflage/Ausgabe** (für `auflage` — relevant für
@@ -35,3 +46,4 @@ plus das 3–5-Satz-Mapping für die Landkarte. Setze **niemals** selbst `CITABL
 ## Grenzen
 
 - Genau eine Datei. Keine Spekulation über nicht gelesene Inhalte. Read-only.
+- Weder PDF noch Sidecar lesbar → abbrechen (siehe oben), niemals eine Registerzeile erfinden.

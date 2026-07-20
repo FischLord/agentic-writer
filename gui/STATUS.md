@@ -35,10 +35,17 @@ behoben **und den lokalen Server für den `bypassPermissions`-Betrieb vollständ
 (Loopback-Bind, Origin+Host-Allowlist auf allen `/api`- und `/download`-Routen, fail-closed CSRF, kein
 CORS, Anti-Clickjacking-Header, Upload-Härtung, geschützte Kern-Dateien, `ANTHROPIC_API_KEY`-Warnung).
 
-**Der eine fehlende Beweis:** Ein **echter `/kapitel`-Lauf** durch die GUI (TOR 3 → schreiben →
-prüfen → TOR 4) wurde noch **nicht** gefahren. Die Tor-Erkennung ist mit Attrappen getestet, aber die
-Annahmen über das echte Skill-Verhalten (wo landet die Plandatei, in welchem Format die Prüfberichte)
-sind unverifiziert. **Das ist der wichtigste nächste Schritt** (Nutzer hat zugestimmt).
+**Update (2026-07-20, siehe `gui/TESTLAUF-BEFUNDE.md` für Details):** Der damals fehlende Beweis liegt
+jetzt vor. Ein echter Thesis-Testlauf hat die GUI bis TOR 3 → Kapitel schreiben → Reviews real
+durchlaufen (echter Browser, echter Agent-SDK-Lauf, 16 echte OA-Quellen) — die Annahmen über Plandatei-
+Pfad und OK/BLOCKED-Marker bestätigten sich. TOR 4 wurde in diesem Lauf zunächst NICHT erreicht (ein
+headless-Endlosschleifen-Bug, B-1, ~8,8 Mio. Token, sauber per GUI-Abbruch gestoppt). B-1 ist inzwischen
+behoben (Token-/Wiederholungs-Wächter in `engine.mjs`) **und live nachverifiziert**: ein echter
+`/ueberarbeiten`-Lauf durch die GUI (dieselbe Session) konvergierte danach sauber bis TOR 4, ohne den
+Wächter auszulösen, ≈3,19 $, 20 Schritte. Eine anschließende adversariale Multi-Agent-Verifikation der
+Fixes fand und behob zusätzlich mehrere reale Nebenläufigkeits-/Robustheitsfunde (u. a. brach der erste
+Wächter-Entwurf legitime parallele Subagent-Fanouts und sequentielle Claim-Register-Edits fälschlich
+ab — siehe Abschnitt 4).
 
 ---
 
@@ -116,16 +123,25 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
   `package-lock.json` verankert (Clean-Room `node:20 npm ci` verifiziert); der laufende Server wurde per
   HTTP gegen die Härtungstests verifiziert (MIME korrekt, fremder Host/Origin → 403).
 
-**NICHT getestet (Risiken):** Nach dieser Runde sind der echte `/kapitel`-Lauf und die visuelle Prüfung
-im echten Browser (Chrome-Erweiterung nicht verbunden) die **einzigen verbleibenden Lücken**.
-- ⚠️ **Echter `/kapitel`-Lauf** (TOR 3 mit echtem argumentation-Agent, TOR 4 mit echten Reviews).
-  Die Annahmen: Plandatei landet in `planning/argumentation/kapitel-NN.md`; Prüfberichte enthalten
-  „BLOCKED"/„OK" so, wie `readReviews` es liest. **Beides unverifiziert.**
+**Seither zusätzlich bewiesen (2026-07-20):**
+- ✅ **Echter `/kapitel`/`/ueberarbeiten`-Lauf** durch die GUI, zweifach: der ursprüngliche Thesis-Testlauf
+  (TOR 3 → Kapitel schreiben → Reviews) und danach ein echter `/ueberarbeiten`-Lauf nach dem B-1-Fix
+  (konvergierte sauber bis TOR 4). Die Plandatei-/Review-Format-Annahmen waren korrekt.
+- ✅ **Paralleler Subagent-Fanout im Stream** (Task-Ereignisse mit `subagent_type`) — allerdings dabei
+  auch ein echter Bug gefunden: der erste Wächter-Entwurf (B-1-Fix) brach 16 parallele
+  `quellen-scanner`-Aufrufe und 24 sequentielle `claim-register.csv`-Edits fälschlich als Endlosschleife
+  ab (Signatur war nicht inhaltsbewusst). Behoben (`stream.mjs`/`engine.mjs`, content-Hash-Signatur) und
+  regressionsgetestet.
+
+**NICHT getestet (verbleibende Risiken):**
 - ⚠️ **Visuelle Prüfung im echten Browser** — die Claude-Chrome-Erweiterung war nicht verbunden.
   Ein sichtbarer Bug wurde nur durch den Nutzer gefunden (`.mjs`-MIME, Seite war blank). DOM-Render-
-  Tests decken Struktur ab, nicht das gerenderte Bild.
-- Mehrere parallele Subagents im Stream (der echte `/scan-quellen`-Fall mit vielen PDFs).
-- Abo-Kapazität: reicht das 5-Stunden-Limit für einen vollen `/kapitel`-Lauf?
+  Tests decken Struktur ab, nicht das gerenderte Bild. Playwright-gesteuerte Live-Läufe (s. o.) prüfen
+  Funktion, nicht Optik.
+- Abo-Kapazität: reicht das 5-Stunden-Limit für einen vollen Mehrkapitel-Lauf (alle 7 Kapitel am Stück)?
+- Ein zweiter, echter `/kapitel`-Lauf (nicht nur `/ueberarbeiten`) NACH dem B-1-Fix — verifiziert wurde
+  bislang nur der `/ueberarbeiten`-Pfad live; `/kapitel` durchläuft dieselbe `_laufeTurn`-Maschine, ist
+  aber noch nicht eigens live nachgefahren.
 
 ---
 
@@ -147,23 +163,18 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 
 ## 6. Nächste Schritte (priorisiert)
 
-1. **[WICHTIGSTE] Echten `/kapitel`-Lauf verifizieren** (Nutzer hat zugestimmt).
-   Teilweise entschärft: die statische Verifikation dieser Runde bestätigte, dass die
-   Tor-Erkennungs-Annahmen (Plandatei-Pfad, OK/BLOCKED-Marker) mit den echten `.claude/`-Skills
-   übereinstimmen — noch offen ist der **LIVE-Lauf mit echten Agenten/PDF**.
-   Vorgehen: Demo-Kopie mit gültigen Voraussetzungen ausstatten (freigegebene Frage + Gliederung +
-   mind. eine CITABLE-Quelle mit echter PDF), dann `/kapitel N` durch die GUI fahren und beobachten,
-   ob der Motor sauber an TOR 3 (Plandatei da) und TOR 4 (Kapitel + Reviews, kein BLOCKED) anhält.
-   Falls die Annahmen nicht stimmen: `tor-pruefer.mjs` an das echte Skill-Verhalten anpassen.
-   *Hürde:* Braucht eine echte lesbare PDF als Quelle (der Mensch ist die Retrieval-Schicht — Quellen
-   dürfen nie erfunden werden). Für den reinen Integrationstest ist eine kleine echte Fixture-PDF ok.
-2. **Register-Korrektur nach dem Kombi-Prinzip des Nutzers**: Gespräch am Tor als Normalweg + eine
+1. **Visuelle Prüfung im echten Browser** (Chrome-Erweiterung verbinden) — einzige noch offene
+   „harte" Lücke aus Abschnitt 4.
+2. **Zweiten Live-Lauf über `/kapitel` (nicht nur `/ueberarbeiten`)** nach dem B-1-Fix fahren, um
+   auch den Erstschreib-Pfad (statt nur die Überarbeitung) end-to-end zu bestätigen — braucht ein
+   neues Kapitel mit freigegebenem TOR 3 und echten/CITABLE-Quellen.
+3. **Register-Korrektur nach dem Kombi-Prinzip des Nutzers**: Gespräch am Tor als Normalweg + eine
    **strukturierte Bedienung als Sicherheitsnetz**, wenn das Gespräch nicht greift (falsch erkannte
    Quelle korrigieren, Claim sichtbar verwalten/streichen).
-3. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
+4. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
    lassen oder in Klartext übersetzen („prüft gerade deine Quellen…").
-4. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
-5. **Visuelle Politur** nach dem echten Browser-Durchgang des Nutzers.
+5. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
+6. **Visuelle Politur** nach dem echten Browser-Durchgang des Nutzers.
 
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT
@@ -236,8 +247,16 @@ statt Final-Check; kein CLI für Laien.
 
 ## 10. Branch-Lage
 
-- `gui-cockpit` — die komplette GUI (enthält den Hook-Fix). **Hier liegt die Arbeit.** Der aktuelle
-  Diff (Engine-Fixes, Security-Härtung inkl. Anti-Clickjacking, Doku, package-lock/linkedom) bildet
-  den nächsten Commit auf diesem Branch.
+- `gui-cockpit` — die komplette GUI (enthält den Hook-Fix). **Hier liegt die Arbeit.** Diese
+  Release-Runde (B-1/B-2/B-3-Fixes + die adversariale Multi-Agent-Verifikation samt Folgefixes:
+  Wächter-Signatur, `abbrechen()`-Race, Zombie-Lauf-Lücke, PDF-Sidecar-Robustheit,
+  `GUI_EXTRA_ORIGIN`-Normalisierung, Doku) wurde selektiv von `test/thesis-xai-lauf` hierher übernommen
+  — die dortigen Thesis-Inhalte (`projekt/`-Artefakte, Kapitel-Reviews, `decisions.md`) bewusst NICHT,
+  die gehören nicht in den Feature-Branch. Die einzige Ausnahme ist `gui/TESTLAUF-BEFUNDE.md`, das
+  bewusst auf `test/thesis-xai-lauf` bleibt (es ist der Testlauf-Log, kein Cockpit-Dokument) — Details
+  zum Live-Beweis dort nachlesen.
+- `test/thesis-xai-lauf` — von `gui-cockpit` abgezweigt; **die Quelle dieser Runde** und zugleich der
+  reale End-to-End-Beweis (echter Thesis-Testlauf, echte Live-Läufe gegen genau diesen Fixstand).
+  Enthält zusätzlich die kompletten Thesis-Artefakte in `projekt/`.
 - `fix/hook-pfad-zaun` — nur der Sicherheits-Bugfix am Hook, weiterhin **nicht** in `main` gemerged.
-- `main` — unverändert.
+- `main` — unverändert, kein `gui/`-Ordner.

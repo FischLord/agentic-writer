@@ -15,23 +15,32 @@ Bestätigung — auf `CITABLE` setzen. Ohne diesen Schritt hat `/kapitel` keine 
 1. **Bestandsaufnahme.** Lies `projekt/research/quellen-register.csv`. Sammle alle Quellen mit Status
    `GESCANNT` (und auf Wunsch des Menschen erneut `GEPRUEFT`, die noch nicht freigegeben sind). Gibt es
    keine, melde das und verweise auf `/scan-quellen`.
-2. **Parallel prüfen.** Starte für jede zu prüfende Quelle **einen** `quellenpruefer`-Subagenten (über
+2. **Volltext-Sidecars sicherstellen.** Führe aus:
+
+   ```bash
+   python "$CLAUDE_PROJECT_DIR/.claude/scripts/pdf-text-sidecar.py"
+   ```
+
+   (idempotent — legt fehlende `projekt/sources/_text/<name>.txt` an, Fallback für Hosts ohne `pdftoppm`).
+   Für PDFs, die laut Ausgabe fehlgeschlagen sind: keinen `quellenpruefer` dafür starten, sondern dem
+   Menschen die technische Unlesbarkeit melden.
+3. **Parallel prüfen.** Starte für jede zu prüfende, lesbare Quelle **einen** `quellenpruefer`-Subagenten (über
    das Agent/Task-Tool, mehrere Aufrufe in **einer** Nachricht = parallel). Gib jedem genau eine Quelle
    vor. Erwarte je: Empfehlung **`CITABLE`** oder **`VERWORFEN`** mit Begründung, die aktualisierte
    Registerzeile (inkl. `auflage`, `geprueft_von=quellenpruefer`) und bei `CITABLE` den passenden
    **BibTeX-Eintrag**.
-3. **Sichtung durch den Menschen (Pflicht-Halt).** Lege die gesammelten Empfehlungen kompakt vor —
+4. **Sichtung durch den Menschen (Pflicht-Halt).** Lege die gesammelten Empfehlungen kompakt vor —
    pro Quelle: `key`, Autor/Jahr/Auflage, Empfehlung, Kurzbegründung, fehlende/`TBD`-BibTeX-Felder.
    Frage ausdrücklich: *„Diese Quellen auf `CITABLE` setzen, diese verwerfen — einverstanden?"*
    Der Mensch ist die finale Instanz für den `CITABLE`-Status (CLAUDE.md §2). **Erst nach Bestätigung
    weiter.**
-4. **Register schreiben.** Trage die bestätigten Status (`CITABLE` / `VERWORFEN`) in
+5. **Register schreiben.** Trage die bestätigten Status (`CITABLE` / `VERWORFEN`) in
    `quellen-register.csv` ein (Hauptsession darf schreiben). Verworfene Quellen mit Begründung in
    `projekt/decisions.md`.
-5. **`literatur.bib` füllen.** Übernimm für jede `CITABLE`-Quelle den BibTeX-Eintrag nach
+6. **`literatur.bib` füllen.** Übernimm für jede `CITABLE`-Quelle den BibTeX-Eintrag nach
    `projekt/build/literatur.bib` (gleicher `key` wie im Register). Felder, die der `quellenpruefer` als
    `TBD` markiert hat, vom Menschen ergänzen lassen — `TBD` blockiert später den Build.
-6. **Status.** Aktualisiere die `CITABLE`-Zähler in `projekt/status.md`.
+7. **Status.** Aktualisiere die `CITABLE`-Zähler in `projekt/status.md`.
 
 ## Hinweise
 
