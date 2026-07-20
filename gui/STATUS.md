@@ -245,6 +245,45 @@ ausgelassen (siehe Abschnitt 6, Punkt 8).
 
 21 neue Tests, Suite jetzt bei **233 GUI-Tests** grün.
 
+**Update (2026-07-20, fünfte Sitzung — Unterkapitel-Anzeige gebaut, Gliederungstiefe-Frage geklärt):**
+Die lange offene Design-Frage aus Abschnitt 6, Punkt 8 ist entschieden und umgesetzt. In einer
+vorgeschalteten Klärung wählte der Nutzer: „fertig = hat Text unter der Überschrift" (Variante B) und
+den Tabellen-Guard mitnehmen. Umgesetzt als **reine Anzeige**, kein neues Konzept unterhalb der
+Kapitelebene (Grundgesetz 1 bleibt unangetastet):
+- **Server** (`projekt.mjs`): neue pure Funktion `parseUnterkapitel(text)` (Idiom wie
+  `parseCsv`/`leseUrteil`, ohne Dateisystem testbar) liest die `##`/`###`-Überschriften einer
+  geschriebenen Kapiteldatei, trennt optionale Gliederungsnummer vom Titel, zählt die Prosa *direkt*
+  unter der Überschrift (Claim-Anker/HTML-Kommentare zählen nicht), `hatText = woerter > 0`. In
+  `readKapitel()` eingebunden (`unterkapitel`-Feld). **Tabellen-Guard** in
+  `leseKapitelstrukturArbeitstitel()` (jetzt exportiert): eine `2.1`-Zeile in der Kapitelstruktur-
+  Tabelle wird übersprungen statt still den `titelKurz` von Kapitel 2 zu überschreiben (die in
+  Punkt 8 genannte latente Parsing-Kollision).
+- **Client** (`app.js`/`app.css`): einklappbares Dreieck je Kapitelzeile (Klappzustand in einem
+  modul-globalen `Set`, überlebt die häufigen WS-Re-Renders), eingerückte Unterkapitel-Liste mit
+  ✓ (hat Text) / ○ (leer), Wortzahl je Unterkapitel und ein „X/Y mit Text"-Zähler am Oberkapitel.
+  Bewusst als „mit Text" beschriftet, nicht „fertig": Text heißt nicht TOR-4-geprüft (die „zählen
+  statt Haken"-Linie aus Abschnitt 3, `readKapitel()`-Doku). Theme-tauglich (nur `var()`-Farben).
+- **Adversarielle Nachprüfung** (12-Agenten-Workflow, 5 Prüf-Linsen + Gegenprüfung je Fund): 6 reale
+  Befunde, alle behoben — eingerückte Überschriften werden jetzt wie in der Leseansicht erkannt
+  (Zeile getrimmt); eine reine Nummern-Überschrift („## 2.1" ohne Titel) legt die Nummer korrekt ins
+  `nummer`-Feld; die ○-Leer-Marke nutzt `--text-leise` statt des kontrastarmen `--rand` (~1,3:1, in
+  beiden Themes praktisch unsichtbar); drei Testlücken geschlossen (Persistenz über Re-Render,
+  Mehr-Kapitel-Isolation, „reiner Container"-Fall `##` mit nur `###`-Kindern). 1 Befund (führende
+  Inhaltszahl im Titel) als inert **widerlegt** (Anzeige setzt `nummer`+`titel` wieder zusammen,
+  Schachtelung nutzt `ebene`). **End-to-End im echten Browser** gegen eine Wegwerf-Fixture verifiziert:
+  Baum, Ein-/Ausklappen, Persistenz über einen echten Server-`zustand`-Broadcast, ○-Kontrast-Fix
+  (berechnete Farbe geprüft) und der Tabellen-Guard live bewiesen (Kapitel 2 zeigt „Grundlagen", nicht
+  die „2.1"-Zeile).
+- **Zwischenfall (behoben):** Eine parallele Verifikations-Session setzte beim Aufräumen ihrer
+  temporären Teständerungen `web/app.js` und `web/render.test.mjs` versehentlich per `git checkout` auf
+  HEAD zurück — das Feature war zu dem Zeitpunkt uncommitted. Beide Dateien wurden originalgetreu
+  wiederhergestellt und per `git diff` gegen den Ausgangsstand gegengeprüft (keine Duplikate, exakt der
+  Feature-Delta). Lehre: solche Feature-Arbeit zeitnah committen; uncommitted Änderungen im gemeinsamen
+  Working Tree sind gegen ein `git checkout` einer Parallel-Session ungeschützt.
+
+18 neue Tests (13 in der ersten Runde + 5 Regressionsguards aus der Nachprüfung), Suite jetzt bei
+**251 GUI-Tests** grün.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)
@@ -421,6 +460,13 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
      gibt es serverseitig aber noch nirgends, muesste zuerst definiert werden (was heisst "ein
      Unterkapitel ist fertig"? Es gibt keine Claim-/Review-Granularitaet unterhalb des Kapitels).
 
+     **ERLEDIGT (2026-07-20, fünfte Sitzung):** entschieden und gebaut. „fertig" = „hat Text unter
+     der Überschrift" (Variante B, bewusst als „mit Text" beschriftet statt „fertig", um die fehlende
+     TOR-4-Granularität nicht zu überzeichnen), Unterkapitel aus den `##`/`###`-Überschriften gelesen
+     (kein neues Konzept), Tabellen-Parsing-Kollision per Guard abgesichert, adversariell nachgeprüft
+     und end-to-end im Browser verifiziert. Details siehe Abschnitt 2, „Update (2026-07-20, fünfte
+     Sitzung …)".
+
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT
   mehrere Ordner in einem Repo!). `/neue-arbeit` würde vom destruktiven Reset zum harmlosen „Projekt
@@ -453,9 +499,10 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 - **Token-Statistik: echte sitzungsübergreifende Historie statt nur aktueller Sitzung** —
   Nutzer-Entscheidung (2026-07-20, dritte Sitzung), umgesetzt (`token-historie.mjs`, ein Eintrag pro
   abgeschlossenem Lauf).
-- **Gliederungstiefe (1.1, 1.1.1) modellieren: diesmal (und in der vierten Sitzung erneut)
-  ausgelassen** — Nutzer-Entscheidung, bleibt offene Design-Frage mit konkreter UI-Idee, siehe
-  Abschnitt 6, Punkt 8.
+- **Gliederungstiefe (1.1, 1.1.1): Variante B („fertig = hat Text") + Tabellen-Guard, als reine
+  Anzeige umgesetzt** — Nutzer-Entscheidung (2026-07-20, fünfte Sitzung), gebaut, adversariell
+  nachgeprüft und im Browser verifiziert. Löst die zuvor (dritte/vierte Sitzung) ausgelassene
+  Design-Frage ab; siehe Abschnitt 6, Punkt 8 und Abschnitt 2.
 - **Automatische Quellen-Vorschläge: nur OpenAlex, kein SerpApi** — Nutzer-Entscheidung
   (2026-07-20, vierte Sitzung): SerpApi (Google-Scholar-Ergebnisse über einen kostenpflichtigen
   Drittanbieter) wurde nach Recherche und Kosten-/Aufwandsabwägung vorerst nicht integriert; OpenAlex

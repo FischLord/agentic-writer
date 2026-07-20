@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseCsv, leseUrteil, findeArgumentationsplanDatei, findeOffenePunkte, findeCslEmpfehlung } from './projekt.mjs'
+import { parseCsv, leseUrteil, findeArgumentationsplanDatei, findeOffenePunkte, findeCslEmpfehlung, parseUnterkapitel, leseKapitelstrukturArbeitstitel } from './projekt.mjs'
 
 test('parseCsv: einfache Zeile', () => {
   const { header, rows } = parseCsv('a,b,c\n1,2,3')
@@ -176,4 +176,136 @@ test('findeCslEmpfehlung: erste genannte .csl-Datei', () => {
 test('findeCslEmpfehlung: keine .csl-Datei genannt -> null', () => {
   assert.equal(findeCslEmpfehlung('Zitiersystem: TBD'), null)
   assert.equal(findeCslEmpfehlung(''), null)
+})
+
+// --- parseUnterkapitel: Unterkapitel aus ##/###-Ueberschriften (reine Anzeige, Variante B) ---
+
+test('parseUnterkapitel: leer/ohne Ueberschriften -> keine Unterkapitel', () => {
+  assert.deepEqual(parseUnterkapitel(''), [])
+  assert.deepEqual(parseUnterkapitel(null), [])
+  assert.deepEqual(parseUnterkapitel('Nur Fliesstext ohne jede Ueberschrift.'), [])
+})
+
+test('parseUnterkapitel: ## mit Nummer und Prosa -> hatText true, Nummer/Titel getrennt', () => {
+  const u = parseUnterkapitel('## 2.1 Begriffsklaerung\n\nHier steht echte Prosa unter der Ueberschrift.')
+  assert.equal(u.length, 1)
+  assert.deepEqual(
+    { nummer: u[0].nummer, titel: u[0].titel, ebene: u[0].ebene, hatText: u[0].hatText },
+    { nummer: '2.1', titel: 'Begriffsklaerung', ebene: 2, hatText: true },
+  )
+  assert.ok(u[0].woerter > 0)
+})
+
+test('parseUnterkapitel: Ueberschrift ohne Nummer -> nummer null, voller Titel', () => {
+  const u = parseUnterkapitel('## Begriffsklaerung\n\nText.')
+  assert.equal(u[0].nummer, null)
+  assert.equal(u[0].titel, 'Begriffsklaerung')
+})
+
+test('parseUnterkapitel: Ueberschrift ohne Prosa darunter -> hatText false ("leer")', () => {
+  const u = parseUnterkapitel('## 2.1 Leer\n## 2.2 Voll\n\nDazu gibt es Text.')
+  assert.equal(u.length, 2)
+  assert.equal(u[0].woerter, 0)
+  assert.equal(u[0].hatText, false)
+  assert.equal(u[1].hatText, true)
+})
+
+test('parseUnterkapitel: ### verschachtelt, Ebene korrekt, Reihenfolge erhalten', () => {
+  const md = [
+    '# Kapiteltitel (Ebene 1, kein Unterkapitel)',
+    '## 2.1 Erstes',
+    'Text a.',
+    '### 2.1.1 Feiner',
+    'Text b.',
+    '## 2.2 Zweites',
+    'Text c.',
+  ].join('\n')
+  const u = parseUnterkapitel(md)
+  assert.deepEqual(u.map((x) => [x.nummer, x.ebene]), [['2.1', 2], ['2.1.1', 3], ['2.2', 2]])
+})
+
+test('parseUnterkapitel: Ebene-1-Ueberschrift (# Kapiteltitel) ist kein Unterkapitel', () => {
+  const u = parseUnterkapitel('# Grundlagen\n\nEinleitender Absatz ohne eigene Unterueberschrift.')
+  assert.deepEqual(u, [])
+})
+
+// Claim-Anker sind kein sichtbarer Text: eine Ueberschrift, unter der NUR ein Anker steht, darf nicht
+// faelschlich als "hat Text" gelten (sonst zaehlte Belegen-Setzen ohne Prosa als angefangen).
+test('parseUnterkapitel: reine Claim-Anker-Zeile zaehlt nicht als Text', () => {
+  const u = parseUnterkapitel('## 2.1 Ohne Prosa\n<!-- claim: K02-C01 -->\n')
+  assert.equal(u[0].woerter, 0)
+  assert.equal(u[0].hatText, false)
+})
+
+test('parseUnterkapitel: Fettung im Ueberschriftstitel wird bereinigt', () => {
+  const u = parseUnterkapitel('## 2.1 **Begriffsklaerung**\n\nText.')
+  assert.equal(u[0].titel, 'Begriffsklaerung')
+})
+
+// --- leseKapitelstrukturArbeitstitel: Guard gegen stille Unterkapitel-Kollision in der Tabelle ---
+
+test('leseKapitelstrukturArbeitstitel: normale Kapitelzeilen werden nach Nr. gemappt', () => {
+  const md = [
+    '## Kapitelstruktur',
+    '',
+    '| Nr. | Kapitel (Arbeitstitel) | Funktion |',
+    '| --- | --- | --- |',
+    '| 1 | Einleitung | fuehrt ein |',
+    '| 2 | Grundlagen | klaert Begriffe |',
+  ].join('\n')
+  const m = leseKapitelstrukturArbeitstitel(md)
+  assert.equal(m.get(1), 'Einleitung')
+  assert.equal(m.get(2), 'Grundlagen')
+})
+
+// Regression: eine "2.1"-Unterkapitel-Zeile in der Kapitelstruktur-Tabelle darf den titelKurz von
+// Kapitel 2 NICHT stumm ueberschreiben (frueher parste /^\d+/ die "2" heraus -> Kollision).
+test('leseKapitelstrukturArbeitstitel: "2.1"-Zeile kollidiert nicht mit Kapitel 2', () => {
+  const md = [
+    '## Kapitelstruktur',
+    '',
+    '| Nr. | Kapitel (Arbeitstitel) | Funktion |',
+    '| --- | --- | --- |',
+    '| 2 | Grundlagen | klaert Begriffe |',
+    '| 2.1 | Begriffe im Detail | Unterkapitel, gehoert hier nicht her |',
+  ].join('\n')
+  const m = leseKapitelstrukturArbeitstitel(md)
+  assert.equal(m.get(2), 'Grundlagen', 'die "2.1"-Zeile darf Kapitel 2 nicht ueberschreiben')
+  assert.equal(m.size, 1, 'die gepunktete Unterkapitel-Zeile wird uebersprungen, nicht als eigenes Kapitel aufgenommen')
+})
+
+// --- parseUnterkapitel: Regressionsguards aus der adversariellen Nachpruefung ---
+
+// Eine reine Nummern-Ueberschrift ohne Titeltext soll die Nummer ins nummer-Feld legen, nicht
+// faelschlich als Titel zeigen (frueher: nummer=null, titel="2.1" -- inkonsistent zum Normalfall).
+test('parseUnterkapitel: reine Nummern-Ueberschrift ("## 2.1" ohne Titel) -> nummer gesetzt, Titel leer', () => {
+  const u = parseUnterkapitel('## 2.1\n\nText darunter.')
+  assert.equal(u.length, 1)
+  assert.equal(u[0].nummer, '2.1')
+  assert.equal(u[0].titel, '')
+  assert.equal(u[0].ebene, 2)
+  assert.equal(u[0].hatText, true)
+})
+
+// Eine leicht eingerueckte Ueberschrift muss wie in der Leseansicht (render-markdown.mjs trimmt) als
+// Ueberschrift erkannt werden, nicht als Prosa des Elternkapitels durchrutschen (sonst fehlt sie im
+// Ueberblick und ihre Wortmasse verfaelscht den Zaehler des Elternkapitels).
+test('parseUnterkapitel: eingerueckte Ueberschrift wird erkannt (Gleichklang mit der Leseansicht)', () => {
+  const u = parseUnterkapitel('## 2 Rahmen\nRahmentext.\n   ## 2.1 Eingerueckt\n\nDetailtext hier.')
+  assert.deepEqual(u.map((x) => [x.nummer, x.ebene]), [['2', 2], ['2.1', 2]])
+  assert.equal(u[0].titel, 'Rahmen')
+  assert.equal(u[1].titel, 'Eingerueckt')
+  assert.ok(u[1].hatText, 'die eingerueckte Section traegt eigenen Text, nicht das Elternkapitel')
+})
+
+// Der bewusste "reiner Container"-Fall (## nur mit ###-Kindern, ohne eigene Prosa) muss stabil
+// woerter=0/hatText=false liefern und die Kinder getrennt zaehlen -- sonst kippt die dokumentierte
+// Variante-B-Semantik ("Text unter DIESER Ueberschrift", nicht Teilbaum) unbemerkt.
+test('parseUnterkapitel: reiner Container (## nur mit ###-Kindern) -> selbst 0 Woerter, Kinder getrennt', () => {
+  const u = parseUnterkapitel('## 2 Grundlagen\n### 2.1 Erstes\nText a.\n### 2.2 Zweites\nText b.')
+  assert.equal(u.length, 3)
+  assert.equal(u[0].titel, 'Grundlagen')
+  assert.equal(u[0].woerter, 0)
+  assert.equal(u[0].hatText, false, 'der Container hat selbst keine Prosa')
+  assert.ok(u[1].hatText && u[2].hatText, 'die Kinder tragen je eigenen Text')
 })

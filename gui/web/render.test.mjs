@@ -1211,3 +1211,108 @@ test('Quellen-Vorschläge: Knopf öffnet Overlay, Suche (debounced) zeigt Treffe
     global.fetch = urspruenglichesFetch
   }
 })
+
+// --- Unterkapitel-Anzeige (aus den ##/###-Ueberschriften, Variante B: "hat Text") ---
+
+test('Unterkapitel: Baum wird gerendert, Marken und "mit Text"-Zaehler stimmen', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 2, titel: 'Grundlagen' }], raw: '' }
+  p.kapitelDateien = [{
+    datei: '02-grundlagen.md', pfad: 'projekt/chapters/02-grundlagen.md', nummer: 2, titel: 'Grundlagen',
+    woerter: 1240, anker: ['K02-C01'], zitate: [],
+    unterkapitel: [
+      { nummer: '2.1', titel: 'Begriffsklaerung', ebene: 2, woerter: 320, hatText: true },
+      { nummer: '2.2', titel: 'Emotionale Kompetenz', ebene: 2, woerter: 0, hatText: false },
+      { nummer: '2.2.1', titel: 'Teilaspekt', ebene: 3, woerter: 90, hatText: true },
+    ],
+  }]
+  speise({ projekt: p, runs: [] })
+  const zeilen = [...dom.querySelectorAll('.unterkapitel-zeile')]
+  assert.equal(zeilen.length, 3, 'drei Unterkapitel-Zeilen')
+  assert.ok(dom.querySelector('.unterkapitel-zeile.unter-ebene-3'), 'Ebene-3-Unterkapitel wird eingerueckt')
+  assert.ok(zeilen[0].querySelector('.unterkapitel-marke.an'), '2.1 hat Text -> aktive Marke')
+  assert.ok(!zeilen[1].querySelector('.unterkapitel-marke.an'), '2.2 leer -> keine aktive Marke')
+  assert.match(dom.querySelector('.kapitel-zeile .kapitel-meta').textContent, /2\/3 mit Text/)
+  assert.match(zeilen[0].textContent, /320 W/)
+  assert.match(zeilen[0].textContent, /2\.1 Begriffsklaerung/)
+})
+
+test('Unterkapitel: Einklapp-Dreieck blendet die Liste aus und wechselt das Symbol (und zurueck)', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 2, titel: 'Grundlagen' }], raw: '' }
+  p.kapitelDateien = [{
+    datei: '02-grundlagen.md', pfad: 'projekt/chapters/02-grundlagen.md', nummer: 2, titel: 'Grundlagen',
+    woerter: 500, anker: [], zitate: [],
+    unterkapitel: [{ nummer: '2.1', titel: 'Eins', ebene: 2, woerter: 100, hatText: true }],
+  }]
+  speise({ projekt: p, runs: [] })
+  const einklapp = dom.querySelector('.kapitel-einklapp')
+  const unterliste = dom.querySelector('.kapitel-unterliste')
+  assert.ok(einklapp && unterliste)
+  assert.equal(einklapp.textContent, '▾', 'ausgeklappt zu Beginn')
+  assert.notEqual(unterliste.style.display, 'none')
+  einklapp.click()
+  assert.equal(unterliste.style.display, 'none', 'nach Klick eingeklappt')
+  assert.equal(einklapp.textContent, '▸', 'Symbol wechselt zu eingeklappt')
+  // Zweiter Klick klappt wieder aus -- und stellt zugleich den modul-globalen Klappzustand wieder her,
+  // damit dieser Test keinen Folgetest beeinflusst.
+  einklapp.click()
+  assert.notEqual(unterliste.style.display, 'none', 'nach zweitem Klick wieder ausgeklappt')
+  assert.equal(einklapp.textContent, '▾')
+})
+
+test('Unterkapitel: Kapitel ohne Unterueberschriften -> leerer Platzhalter, keine Liste, kein Zaehler', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 1, titel: 'Einleitung' }], raw: '' }
+  p.kapitelDateien = [{
+    datei: '01-einleitung.md', pfad: 'projekt/chapters/01-einleitung.md', nummer: 1, titel: 'Einleitung',
+    woerter: 200, anker: [], zitate: [], unterkapitel: [],
+  }]
+  speise({ projekt: p, runs: [] })
+  assert.equal(dom.querySelectorAll('.kapitel-unterliste').length, 0, 'keine Unterliste ohne Unterkapitel')
+  assert.ok(dom.querySelector('.kapitel-einklapp.leer'), 'leerer Platzhalter statt interaktivem Dreieck')
+  assert.ok(!dom.querySelector('.kapitel-zeile .kapitel-meta').textContent.includes('mit Text'), 'kein Zaehler ohne Unterkapitel')
+})
+
+// Regression (adversarielle Nachpruefung): der eingeklappte Zustand MUSS einen erneuten Render
+// ueberleben -- genau der Daseinszweck des modul-globalen Sets eingeklappteKapitel. Ohne diesen Test
+// bliebe eine "pro Render geleerte Menge"-Regression unsichtbar (Liste klappt bei jedem WS-Update auf).
+test('Unterkapitel: eingeklappter Zustand ueberlebt einen erneuten Render (zweites speise)', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 2, titel: 'Grundlagen' }], raw: '' }
+  p.kapitelDateien = [{
+    datei: '02-grundlagen.md', pfad: 'projekt/chapters/02-grundlagen.md', nummer: 2, titel: 'Grundlagen',
+    woerter: 500, anker: [], zitate: [],
+    unterkapitel: [{ nummer: '2.1', titel: 'Eins', ebene: 2, woerter: 100, hatText: true }],
+  }]
+  speise({ projekt: p, runs: [] })
+  dom.querySelector('.kapitel-einklapp:not(.leer)').click()
+  assert.equal(dom.querySelector('.kapitel-unterliste').style.display, 'none', 'nach Klick eingeklappt')
+  // Zweiter Render wie ein WS-'zustand'-Broadcast: der Klappzustand muss erhalten bleiben.
+  speise({ projekt: p, runs: [] })
+  assert.equal(dom.querySelector('.kapitel-unterliste').style.display, 'none', 'bleibt nach Re-Render eingeklappt')
+  assert.equal(dom.querySelector('.kapitel-einklapp:not(.leer)').textContent, '▸', 'Dreieck bleibt eingeklappt nach Re-Render')
+  // Aufraeumen: wieder ausklappen, damit das modul-globale Set keinen Folgetest beeinflusst.
+  dom.querySelector('.kapitel-einklapp:not(.leer)').click()
+})
+
+// Regression (adversarielle Nachpruefung): Einklappen eines Kapitels darf NUR dessen eigene Liste
+// betreffen. Faengt die Closure-Falle ab (wuerde `unterliste` aus der Schleife gezogen, klappte ein
+// Klick auf Kapitel A die Liste des zuletzt gerenderten Kapitels ein).
+test('Unterkapitel: Einklappen eines Kapitels laesst die Liste eines anderen unangetastet', () => {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 2, titel: 'Zwei' }, { nummer: 3, titel: 'Drei' }], raw: '' }
+  p.kapitelDateien = [
+    { datei: '02-zwei.md', pfad: 'projekt/chapters/02-zwei.md', nummer: 2, titel: 'Zwei', woerter: 300, anker: [], zitate: [], unterkapitel: [{ nummer: '2.1', titel: 'A', ebene: 2, woerter: 50, hatText: true }] },
+    { datei: '03-drei.md', pfad: 'projekt/chapters/03-drei.md', nummer: 3, titel: 'Drei', woerter: 300, anker: [], zitate: [], unterkapitel: [{ nummer: '3.1', titel: 'B', ebene: 2, woerter: 50, hatText: true }] },
+  ]
+  speise({ projekt: p, runs: [] })
+  const toggles = [...dom.querySelectorAll('.kapitel-einklapp:not(.leer)')]
+  const listen = [...dom.querySelectorAll('.kapitel-unterliste')]
+  assert.equal(toggles.length, 2)
+  assert.equal(listen.length, 2)
+  toggles[0].click() // nur Kapitel 2 einklappen
+  assert.equal(listen[0].style.display, 'none', 'Kapitel 2 ist eingeklappt')
+  assert.notEqual(listen[1].style.display, 'none', 'Kapitel 3 bleibt ausgeklappt')
+  toggles[0].click() // aufraeumen (Set wieder leeren)
+})

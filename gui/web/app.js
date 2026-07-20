@@ -17,6 +17,10 @@ const el = (tag, cls, text) => {
 
 let zustand = null // { projekt, runs }
 let aktiverRun = null // Lauf, der laeuft oder an einem Tor wartet (autoritativ, aus 'zustand'-Broadcast)
+// Welche Kapitel haben ihre Unterkapitel-Liste eingeklappt. Modul-Ebene, damit die Wahl den
+// haeufigen Neu-Render bei jedem 'zustand'-Broadcast ueberlebt (sonst klappte die Liste bei jedem
+// WS-Update wieder auf). Key = Kapitelnummer.
+const eingeklappteKapitel = new Set()
 // Optimistischer Platzhalter zwischen erfolgreichem Start-POST und dem naechsten autoritativen Signal:
 // der Server broadcastet 'zustand' NUR bei 'ende'/'tor'/'lauf_ende'/'abgebrochen' -- bei einem langen
 // Lauf (z. B. /kapitel mit mehreren Subagenten) faende ohne dies ueber Minuten kein Update statt und
@@ -485,7 +489,27 @@ function renderKapitel(p) {
   for (const k of soll) {
     const datei = dateien.get(k.nummer)
     const sz = statusZeilen.get(k.nummer) || {}
+    // Unterkapitel aus den ##/###-Ueberschriften der Kapiteldatei (parseUnterkapitel serverseitig);
+    // nur eine Anzeige, kein eigenes Konzept. Aeltere Zustaende ohne das Feld: als "keine" behandeln.
+    const unterkapitel = (datei && datei.unterkapitel) || []
+    const hatUnter = unterkapitel.length > 0
     const zeile = el('div', 'kapitel-zeile')
+    // Einklapp-Dreieck an der Kapitelzeile: klappt die Unterkapitel-Liste ein/aus. Immer gerendert
+    // (leer, wenn es keine Unterkapitel gibt), damit die Kapitelnummern buendig untereinander bleiben.
+    let unterliste = null
+    const einklapp = el('span', 'kapitel-einklapp' + (hatUnter ? '' : ' leer'))
+    if (hatUnter) {
+      einklapp.textContent = eingeklappteKapitel.has(k.nummer) ? '▸' : '▾'
+      einklapp.title = 'Unterkapitel ein-/ausklappen'
+      einklapp.onclick = () => {
+        const einklappen = !eingeklappteKapitel.has(k.nummer)
+        if (einklappen) eingeklappteKapitel.add(k.nummer)
+        else eingeklappteKapitel.delete(k.nummer)
+        if (unterliste) unterliste.style.display = einklappen ? 'none' : ''
+        einklapp.textContent = einklappen ? '▸' : '▾'
+      }
+    }
+    zeile.append(einklapp)
     zeile.append(el('span', 'kapitel-nr', String(k.nummer)))
     const info = el('div', 'kapitel-info')
     // Primaere Bezeichnung ist der kurze Arbeitstitel aus der Kapitelstruktur-Tabelle, wenn
@@ -495,11 +519,18 @@ function renderKapitel(p) {
     const titelEl = el('div', 'kapitel-titel', titelAnzeige)
     if (k.titelKurz) titelEl.title = k.titel
     info.append(titelEl)
-    const meta = datei
-      ? `${datei.woerter} Wörter · ${datei.anker.length} Belege`
-      : sz.claimPlan && !['—', '-', ''].includes(sz.claimPlan)
-        ? 'Plan liegt vor'
-        : 'noch nicht begonnen'
+    let meta
+    if (datei) {
+      meta = `${datei.woerter} Wörter · ${datei.anker.length} Belege`
+      // "fertig"-Signal pro Kapitel (Variante B: hat Text unter der Ueberschrift). Bewusst als
+      // "mit Text" beschriftet statt "fertig": Text heisst nicht TOR-4-geprueft (siehe STATUS 6.8).
+      if (hatUnter) {
+        const mitText = unterkapitel.filter((u) => u.hatText).length
+        meta += ` · ${mitText}/${unterkapitel.length} mit Text`
+      }
+    } else {
+      meta = sz.claimPlan && !['—', '-', ''].includes(sz.claimPlan) ? 'Plan liegt vor' : 'noch nicht begonnen'
+    }
     info.append(el('div', 'kapitel-meta', meta))
     zeile.append(info)
     // Punkte + Aktions-Knoepfe als EINE Gruppe (.kapitel-aktionen): so wandert bei Platzmangel
@@ -542,6 +573,20 @@ function renderKapitel(p) {
     }
     zeile.append(aktionen)
     box.append(zeile)
+    if (hatUnter) {
+      unterliste = el('div', 'kapitel-unterliste')
+      if (eingeklappteKapitel.has(k.nummer)) unterliste.style.display = 'none'
+      for (const u of unterkapitel) {
+        const uz = el('div', 'unterkapitel-zeile unter-ebene-' + u.ebene)
+        const marke = el('span', 'unterkapitel-marke' + (u.hatText ? ' an' : ''), u.hatText ? '✓' : '○')
+        marke.title = u.hatText ? 'Hat Text unter der Überschrift.' : 'Noch kein Text unter dieser Überschrift.'
+        uz.append(marke)
+        uz.append(el('span', 'unterkapitel-titel', (u.nummer ? u.nummer + ' ' : '') + u.titel))
+        uz.append(el('span', 'unterkapitel-woerter', u.woerter + ' W'))
+        unterliste.append(uz)
+      }
+      box.append(unterliste)
+    }
   }
 }
 

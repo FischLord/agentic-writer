@@ -271,6 +271,35 @@ body {
 .punkt.an { background: var(--gut); }
 /* Ein BLOCKED-Pruefbericht darf nie wie ein bestandener aussehen (Befund 4, Frontend-Review). */
 .punkt.blockiert { background: var(--fehler); }
+/* --- Unterkapitel (aus den ##/###-Ueberschriften der Kapiteldatei gelesen, reine Anzeige) --- */
+/* Einklapp-Dreieck an der Kapitelzeile: schlicht, randlos. Die leere Variante haelt nur die Breite,
+   damit die Kapitelnummern buendig untereinander bleiben, wenn eine Zeile keine Unterkapitel hat. */
+.kapitel-einklapp {
+  width: 1rem; flex-shrink: 0; cursor: pointer; user-select: none;
+  color: var(--text-leise); font-size: 0.8rem; text-align: center; line-height: 1.6rem;
+}
+.kapitel-einklapp.leer { cursor: default; }
+.kapitel-einklapp:not(.leer):hover { color: var(--text); }
+/* Unterkapitel-Liste sitzt eingerueckt direkt unter ihrer Kapitelzeile, mit Fuehrungslinie, damit
+   die Zugehoerigkeit sichtbar ist. Weniger Abstand nach oben als die Zeilen untereinander. */
+.kapitel-unterliste {
+  margin: -0.2rem 0 0.1rem 2.35rem; padding-left: 0.6rem;
+  border-left: 2px solid var(--rand);
+  display: flex; flex-direction: column; gap: 0.15rem;
+}
+.unterkapitel-zeile { display: flex; align-items: baseline; gap: 0.4rem; font-size: 0.8rem; }
+.unter-ebene-3 { padding-left: 1.1rem; }
+.unter-ebene-4 { padding-left: 2.2rem; }
+/* Marke: ✓ = hat Text (Variante B), ○ = noch leer. Gruen nur, wenn Text da ist, sonst gedaempft.
+   Bewusst var(--text-leise) statt var(--rand): --rand liegt nahe der Flaechen-Luminanz (~1.3:1) und
+   waere fuer ein bedeutungstragendes ○-Glyph in beiden Themes praktisch unsichtbar. */
+.unterkapitel-marke { flex-shrink: 0; width: 0.9rem; text-align: center; color: var(--text-leise); }
+.unterkapitel-marke.an { color: var(--gut); }
+.unterkapitel-titel {
+  flex: 1 1 auto; min-width: 0; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.unterkapitel-woerter { flex-shrink: 0; color: var(--text-leise); font-variant-numeric: tabular-nums; }
 /* Feste Mindestbreite: "Lesen" und "Ueberarbeiten" nebeneinander wirkten zerklueftet, weil jeder
    Knopf nur so breit wie sein eigener Text war -- jetzt sind alle Kapitel-Knoepfe gleich breit,
    unabhaengig davon, ob 1 oder 2 in einer Zeile stehen. */

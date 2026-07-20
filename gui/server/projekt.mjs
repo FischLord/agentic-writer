@@ -411,6 +411,69 @@ const ANKER_RE = /<!--\s*claim:\s*([^>]*?)\s*-->/g
 const ZITAT_RE = /\[@([^\]\s,;]+)/g
 
 /**
+ * Unterkapitel eines geschriebenen Kapitels aus seinen ##/###-Ueberschriften — reine Funktion,
+ * damit ohne Dateisystem testbar (wie parseCsv/leseUrteil).
+ *
+ * Das System modelliert Unterkapitel bewusst NICHT als eigenes Konzept (kein Agent/Template/Register
+ * unterhalb der Kapitelebene, siehe CLAUDE.md und STATUS Abschnitt 6, Punkt 8). Diese Funktion LIEST
+ * nur, was der schreibagent ohnehin als Gliederung in den Kapiteltext geschrieben hat — fuer eine
+ * reine Anzeige, kein neues Konzept.
+ *
+ * `hatText` (= das vom Nutzer gewaehlte "fertig"-Signal, Variante B: "hat schon Text unter der
+ * Ueberschrift"): es steht Prosa DIREKT unter der Ueberschrift, bis zur naechsten Ueberschrift
+ * beliebiger Ebene. Ein reiner Container (## mit nur ###-Kindern, ohne eigene Einleitung) hat damit
+ * selbst 0 Woerter — bewusst so, "Text unter der Ueberschrift" meint genau die Stelle unter DIESER
+ * Ueberschrift, nicht den Teilbaum. Claim-Anker (<!-- claim: ... -->) und andere HTML-Kommentare
+ * zaehlen nicht als Text (sonst waere eine reine Anker-Zeile faelschlich "fertig").
+ *
+ * `ebene` = Zahl der Rauten (## -> 2, ### -> 3, …). Die Ebene-1-Ueberschrift (# Kapiteltitel) ist KEIN
+ * Unterkapitel und wird uebersprungen. Die Verschachtelung im Client richtet sich nach `ebene`, nicht
+ * nach einer evtl. fehlenden Nummer — der schreibagent nummeriert Unterkapitel nicht zwingend.
+ *
+ * Gleichklang mit render-markdown.mjs (der Leseansicht): beide trimmen die Zeile vor der
+ * Heading-Erkennung, damit eine leicht eingerueckte Ueberschrift hier nicht als Prosa durchrutscht,
+ * waehrend die Leseansicht sie als Ueberschrift zeigt. Einzige bewusste, dort wie hier geltende
+ * Grenze: Code-Fences werden nicht verfolgt — bei einer reinen Fliesstext-Literaturarbeit gibt es
+ * keine `#`-Zeilen in Code-Bloecken.
+ */
+export function parseUnterkapitel(text) {
+  const zeilen = (text || '').split('\n')
+  const roh = []
+  let aktuell = null
+  for (const z of zeilen) {
+    // Vor der Erkennung trimmen — genau wie render-markdown.mjs. Sonst rutscht eine leicht
+    // eingerueckte Ueberschrift (CommonMark erlaubt fuehrende Leerzeichen) am ^#-Anker vorbei und
+    // wuerde faelschlich als Prosa des Elternkapitels mitgezaehlt.
+    const h = /^(#{1,4})\s+(.+?)\s*$/.exec(z.trim())
+    if (h) {
+      if (aktuell) roh.push(aktuell)
+      const ebene = h[1].length
+      // Ebene 1 (Kapiteltitel) ist kein Unterkapitel: aktuelles beenden, nichts Neues oeffnen.
+      aktuell = ebene === 1 ? null : { ebene, kopf: h[2], koerper: [] }
+      continue
+    }
+    if (aktuell) aktuell.koerper.push(z)
+  }
+  if (aktuell) roh.push(aktuell)
+  return roh.map((u) => {
+    // HTML-Kommentare (u.a. Claim-Anker) vor dem Zaehlen entfernen — sie sind kein sichtbarer Text.
+    const koerperText = u.koerper.join('\n').replace(/<!--[\s\S]*?-->/g, ' ')
+    const woerter = koerperText.split(/\s+/).filter(Boolean).length
+    // Fuehrende Gliederungsnummer (2.1, 2.3.1) abtrennen; der Titel danach ist optional, damit eine
+    // reine Nummern-Ueberschrift ("## 2.1" ohne Titeltext) konsistent nummer="2.1"/titel="" liefert
+    // statt die Nummer faelschlich in den Titel zu schieben. Fehlt die Nummer ganz, bleibt nummer null.
+    const m = /^(\d+(?:\.\d+)*)(?:\s+(.*))?$/.exec(u.kopf)
+    return {
+      nummer: m ? m[1] : null,
+      titel: klartext(m ? m[2] || '' : u.kopf),
+      ebene: u.ebene,
+      woerter,
+      hatText: woerter > 0,
+    }
+  })
+}
+
+/**
  * Kapitel aus dem Dateisystem — was wirklich geschrieben ist, nicht was die Tabelle behauptet.
  * Zaehlt zugleich Claim-Anker und Zitierschluessel im Text: Beides sind die Bruecken zwischen
  * Text und Beleg, und ihre Zahl sagt dem Menschen mehr ueber den Stand als ein Haken.
@@ -442,6 +505,7 @@ export async function readKapitel() {
       woerter: text.split(/\s+/).filter(Boolean).length,
       anker: [...anker],
       zitate: [...zitate],
+      unterkapitel: parseUnterkapitel(text),
       ...(await statOf(p)),
     })
   }
@@ -493,7 +557,7 @@ export async function readKapitelAnsicht(nummer) {
  * Argumentationslinie bleibt die massgebliche Kapitelliste (Nummerierung, Filter), diese Tabelle
  * liefert nur den kurzen Namen dazu.
  */
-function leseKapitelstrukturArbeitstitel(md) {
+export function leseKapitelstrukturArbeitstitel(md) {
   const block = abschnitt(md, 'Kapitelstruktur')
   const out = new Map()
   if (!block) return out
@@ -505,7 +569,14 @@ function leseKapitelstrukturArbeitstitel(md) {
     // Kopf- und Trennzeile ueberspringen
     const zellen = z.split('|').slice(1, -1).map((c) => c.trim())
     if (zellen.length < 2) continue
-    const nr = Number(/^\d+/.exec(zellen[0])?.[0])
+    // Guard gegen stille Kollision: eine "2.1"-Zeile (Unterkapitel) in DIESER Tabelle wuerde von
+    // /^\d+/ als Nr. 2 geparst und wuerde den titelKurz von Kapitel 2 stumm ueberschreiben (kein
+    // Fehler, falsches Ergebnis). Unterkapitel gehoeren nicht in die Kapitelstruktur-Tabelle —
+    // gepunktete Nummern hier ueberspringen statt falsch zuzuordnen. (Unterkapitel liest das
+    // Cockpit aus den ##/###-Ueberschriften der Kapiteldateien, siehe parseUnterkapitel.)
+    const mNr = /^(\d+)(\.\d+)?/.exec(zellen[0])
+    if (!mNr || mNr[2]) continue
+    const nr = Number(mNr[1])
     if (!Number.isFinite(nr)) continue
     const titelKurz = klartext(zellen[1])
     // Unausgefuellte Vorlagen-Zelle ("`TBD`") -> kein Arbeitstitel, nie den rohen String zeigen.
