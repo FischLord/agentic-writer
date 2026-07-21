@@ -94,10 +94,26 @@ am Tor beendet. `MAX_FORTSETZUNGEN=6` schützt nur die Engine-Fortsetzungsschlei
 - **Positiv verifiziert:** Der Abbruch über die GUI (`/api/abbrechen`) funktioniert sauber →
   `ABGEBROCHEN`, kein Doppel-Ende (Assessment-Finding #1-Fix bestätigt).
 
-### B-2 [TEILWEISE BEHOBEN] PDF-Lesen: `pdftoppm` (poppler) fehlt auf diesem Windows-Host
+### B-2 [BEHOBEN — auf diesem Host verifiziert 2026-07-21] PDF-Lesen ohne poppler
 
-> **Gefixt:** PDF-Sidecar-Robustheit in der GUI (Commit `51bfbc2`). **Offen:** `poppler` als
-> dokumentierte Abhängigkeit und das harte Abbrechen read-only-Agenten bei unlesbarer Quelle.
+> **Geschlossen.** Die Kette trägt, empirisch nachgemessen mit einer echten PDF:
+> - `.claude/scripts/pdf-text-sidecar.py` erzeugt `projekt/sources/_text/<name>.txt`,
+>   bevorzugt per `pdftotext`, sonst per PyMuPDF — **beide Pfade auf diesem Host getestet**:
+>   aus Git Bash greift `pdftotext` (`/mingw64/bin`, 108 KB Text mit `-layout`), aus nativem
+>   Windows/PowerShell ist `pdftotext` **nicht** auf der PATH und PyMuPDF übernimmt (61 KB).
+>   Der Ausfall eines Pfades ist also kein Ausfall der Kette.
+> - **Beide** Einstiegspunkte rufen das Skript vor den Subagenten auf: `/scan-quellen` (Schritt 2)
+>   und `/pruefe-quellen` (Schritt 2).
+> - Das harte Abbrechen bei unlesbarer Quelle steht in `quellen-scanner.md`, `exzerpt-agent.md`
+>   und `quellenpruefer.md` (Letzterer: dann **niemals** `CITABLE`).
+>
+> **`poppler` ist damit KEINE Voraussetzung mehr** — die ursprüngliche Fix-Empfehlung
+> („poppler als dokumentierte Abhängigkeit") ist durch den Sidecar-Weg überholt. `pdftoppm` fehlt
+> auf diesem Host weiterhin; das Read-Tool kann PDFs weiterhin nicht direkt öffnen, was durch die
+> Sidecars aber vollständig aufgefangen wird.
+>
+> **Bleibt in der Natur der Sache:** eine reine Scan-PDF ohne Textebene liefert keinen Sidecar.
+> Das Skript meldet sie laut auf stderr, und die Quelle darf dann nicht gescannt werden.
 Das Read-Tool rendert PDFs über `pdftoppm`, das hier **nicht installiert** ist → **kein** Agent kann
 PDFs regulär lesen. Beim ersten Scan haben **11 von 16 Agenten aus dem Modellgedächtnis „gescannt"**
 (die Papers sind bekannt), nur 5 brachen ehrlich ab — das verletzt Grundgesetz 3 (Anti-Halluzination).
