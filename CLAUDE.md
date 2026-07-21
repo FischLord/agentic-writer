@@ -60,6 +60,17 @@ steuern, zu schreiben und zu prüfen. Es ist gleichzeitig **die Maschine**, **di
 - Zitierschlüssel im Text als `[@schluessel]` (Pandoc/CSL-Syntax). Jeder genutzte Schlüssel muss in
   `projekt/build/literatur.bib` **und** im Register stehen.
 - Vor dem finalen Build prüft `validate-citations.py` all dies beidseitig und blockiert bei Verstoß.
+- **Seitenangaben werden gegen die Quelle geprüft, nicht geglaubt.** Für jeden Beleg vom Typ `direkt`
+  sucht das Gate das wörtliche Zitat in der PDF. Steht es auf einer **anderen** Seite, ist die Angabe
+  nachweislich falsch und der Build wird blockiert. Wird es **nirgends** gefunden, gibt es nur einen
+  Hinweis — Trennstriche, Ligaturen und Sonderzeichen machen richtige Zitate oft unauffindbar, und
+  ein Gate, das gute Builds verhindert, wird abgeschaltet statt repariert. Der Hinweis nennt aber
+  ausdrücklich auch die andere Möglichkeit: dass das Zitat so nicht in der Quelle steht.
+- **Die Quelldatei ist an ihren Beleg gebunden.** Zu jedem Sidecar liegt eine SHA-256 der PDF. Wird
+  eine Datei später ausgetauscht (andere Auflage, korrigierte Fassung), erkennt das
+  `pdf-text-sidecar.py` und erzeugt den Sidecar neu; das Gate blockiert, solange Belege auf dem alten
+  Stand beruhen könnten. Ohne das verschöbe ein stiller Auflagenwechsel alle Seitenzahlen, ohne dass
+  irgendwer es merkt.
 
 ---
 

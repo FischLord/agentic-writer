@@ -148,12 +148,14 @@ folgenreichsten.
    aktuell **kein** Stil hinterlegt.
 2. KI-Regelung der eigenen Hochschule klären.
 
-**Klein, hoher Nutzen:**
-3. Deterministischer Seitencheck in `validate-citations.py` (wörtliche Zitate; Machbarkeit verifiziert).
-4. PDF-Hash im Register — verhindert, dass ein stillschweigend ausgetauschtes PDF alle Seitenzahlen
-   verschiebt.
-5. `search-log.md` sichtbar machen — die Datei existiert und wird ignoriert; der Mechanismus dafür
-   (OFFEN-Markierungen) ist bereits gebaut.
+**Klein, hoher Nutzen — ✅ alle drei umgesetzt am 2026-07-21:**
+3. ~~Deterministischer Seitencheck~~ → **Regel 7** in `validate-citations.py`. Zitat auf anderer
+   Seite = Fehler (blockiert), nirgends gefunden = Hinweis. An einem echten Paper gegengeprüft,
+   Off-by-one über beide Nachbarseiten ausgeschlossen.
+4. ~~PDF-Hash~~ → SHA-256 je Sidecar (`pdf-text-sidecar.py` schreibt, **Regel 8** im Gate prüft).
+   Ausgetauschte PDF wird erkannt, Sidecar neu erzeugt, laut gemeldet.
+5. ~~`search-log.md` sichtbar machen~~ → Hinweis im Abgleich, sobald Quellen im Register stehen und
+   das Protokoll leer ist. Bewusst über den bestehenden Mechanismus, kein neues UI-Konzept.
 
 **Mittel:**
 6. `zitations-pruefer` satzweise statt absatzweise urteilen lassen.
