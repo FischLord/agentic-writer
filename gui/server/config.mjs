@@ -46,6 +46,7 @@ export const PATHS = {
   claimRegister: path.join(PROJEKT, 'research', 'claim-register.csv'),
   suchauftraege: path.join(PROJEKT, 'research', 'suchauftraege.md'),
   landkarte: path.join(PROJEKT, 'research', 'quellen-landkarte.md'),
+  searchLog: path.join(PROJEKT, 'research', 'search-log.md'),
   sources: path.join(PROJEKT, 'sources'),
   chapters: path.join(PROJEKT, 'chapters'),
   reviews: path.join(PROJEKT, 'reviews'),

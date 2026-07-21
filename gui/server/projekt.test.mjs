@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseCsv, leseUrteil, findeArgumentationsplanDatei, findeOffenePunkte, findeCslEmpfehlung, parseUnterkapitel, leseKapitelstrukturArbeitstitel } from './projekt.mjs'
+import { parseCsv, leseUrteil, findeArgumentationsplanDatei, findeOffenePunkte, findeCslEmpfehlung, parseUnterkapitel, leseKapitelstrukturArbeitstitel, zaehleSuchprotokollEintraege } from './projekt.mjs'
 
 test('parseCsv: einfache Zeile', () => {
   const { header, rows } = parseCsv('a,b,c\n1,2,3')
@@ -308,4 +308,32 @@ test('parseUnterkapitel: reiner Container (## nur mit ###-Kindern) -> selbst 0 W
   assert.equal(u[0].woerter, 0)
   assert.equal(u[0].hatText, false, 'der Container hat selbst keine Prosa')
   assert.ok(u[1].hatText && u[2].hatText, 'die Kinder tragen je eigenen Text')
+})
+
+// --- zaehleSuchprotokollEintraege: research/search-log.md (Testlauf-Befund -- die Datei blieb
+// leer, obwohl 16 Quellen beschafft/geprueft waren, weil sie nirgends eingefordert wurde) ---
+
+test('zaehleSuchprotokollEintraege: die committete Leer-Vorlage (Kopf + Trennzeile + leere Platzhalterzeile) -> 0', () => {
+  const md =
+    '# search-log.md — Reproduzierbarkeit der Recherche\n\n' +
+    '> Protokoll der tatsächlich durchgeführten Suchen (vom Menschen gepflegt).\n\n' +
+    '| Datum | Datenbank/Quelle | Suchstring | Filter (Jahr, Sprache, …) | Treffer | übernommen (`key`) |\n' +
+    '|-------|------------------|------------|---------------------------|---------|--------------------|\n' +
+    '|       |                  |            |                           |         |                    |\n'
+  assert.equal(zaehleSuchprotokollEintraege(md), 0)
+})
+
+test('zaehleSuchprotokollEintraege: echte Eintraege werden gezaehlt', () => {
+  const md =
+    '| Datum | Datenbank/Quelle | Suchstring | Filter | Treffer | übernommen (`key`) |\n' +
+    '|-------|------------------|------------|--------|---------|--------------------|\n' +
+    '| 2026-05-02 | Google Scholar | "explainable AI" review | 2018-2025, en | 214 | müller2023 |\n' +
+    '| 2026-05-03 | ACM DL | XAI survey | 2020-2025 | 88 | schmidt2022, weber2021 |\n'
+  assert.equal(zaehleSuchprotokollEintraege(md), 2)
+})
+
+test('zaehleSuchprotokollEintraege: fehlendes/leeres Dokument -> 0, kein Absturz', () => {
+  assert.equal(zaehleSuchprotokollEintraege(null), 0)
+  assert.equal(zaehleSuchprotokollEintraege(''), 0)
+  assert.equal(zaehleSuchprotokollEintraege('Nur Fliesstext ohne Tabelle.'), 0)
 })

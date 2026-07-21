@@ -405,6 +405,40 @@ export async function readClaims() {
   return { claims, anzahl: claims.length, nachStatus }
 }
 
+// ---------------------------------------------------------------- Suchprotokoll
+
+/**
+ * Zaehlt echte Eintraege in search-log.md (Tabelle: Datum | Datenbank/Quelle | Suchstring | Filter |
+ * Treffer | uebernommen). Die im Repo committete Vorlage enthaelt im Leerzustand eine einzelne
+ * Platzhalterzeile aus lauter leeren Zellen ("|       |       |  ...  |") -- die zaehlt NICHT als
+ * Eintrag, sonst meldete das Cockpit faelschlich "protokolliert", obwohl noch nichts drinsteht.
+ * Reine Funktion, damit ohne Dateisystem testbar (wie parseUnterkapitel/leseUrteil).
+ */
+export function zaehleSuchprotokollEintraege(md) {
+  if (!md) return 0
+  const zeilen = md
+    .split('\n')
+    .map((z) => z.trim())
+    .filter((z) => z.startsWith('|'))
+  let anzahl = 0
+  for (const z of zeilen.slice(2)) {
+    // Kopf- und Trennzeile ueberspringen
+    const zellen = z.split('|').slice(1, -1).map((c) => c.trim())
+    if (zellen.some((c) => c !== '')) anzahl++
+  }
+  return anzahl
+}
+
+/**
+ * Das Suchprotokoll (research/search-log.md) -- gezaehlt, nicht geglaubt (s. o.). Eine fehlende
+ * Datei ist nach dem Zitations-Gesetz kein Fehler, sondern schlicht 0 Eintraege: die Datei ist von
+ * Hand zu pflegen (der Mensch ist die Retrieval-Schicht, CLAUDE.md Grundgesetz 3).
+ */
+export async function readSearchLog() {
+  const md = await readText(PATHS.searchLog)
+  return { vorhanden: md !== null, anzahl: zaehleSuchprotokollEintraege(md) }
+}
+
 // ---------------------------------------------------------------- Kapitel
 
 const ANKER_RE = /<!--\s*claim:\s*([^>]*?)\s*-->/g
@@ -886,7 +920,7 @@ export async function readSetup() {
  * Antwort auf "status.md kann luegen": nicht heimlich korrigieren, sondern sichtbar machen.
  */
 export async function readAll() {
-  const [status, quellen, claims, kapitelDateien, gliederung, reviews, plaene, builds, setup, vorgabenMd] =
+  const [status, quellen, claims, kapitelDateien, gliederung, reviews, plaene, builds, setup, vorgabenMd, searchLog] =
     await Promise.all([
       readStatus(),
       readQuellen(),
@@ -898,6 +932,7 @@ export async function readAll() {
       readBuilds(),
       readSetup(),
       readText(PATHS.vorgaben),
+      readSearchLog(),
     ])
 
   const abgleich = []
@@ -932,6 +967,20 @@ export async function readAll() {
       text: `Zitierfaehig (CITABLE), aber die Datei fehlt: ${quellen.citableOhneDatei
         .map((f) => f.key || f.datei)
         .join(', ')}. Nach dem Zitations-Gesetz darf eine Quelle ohne Datei nie CITABLE sein.`,
+    })
+  }
+
+  // Testlauf-Befund: 16 Quellen wurden beschafft, gescannt und als zitierfaehig freigegeben, und
+  // research/search-log.md blieb dabei vollstaendig leer -- kein Skill fordert es ein, kein Gate
+  // prueft es. Ein ruhiger Hinweis statt einer Blockade: das Protokoll ist laut CLAUDE.md von Hand
+  // zu pflegen (der Mensch ist die Retrieval-Schicht), aber eine unsichtbare Luecke existiert fuer
+  // eine Laiin nicht, ausser sie liest die Datei selbst. Nur relevant, sobald es ueberhaupt Quellen
+  // im Register gibt -- vorher ist ein leeres Protokoll der völlig richtige Zustand.
+  if (quellen.anzahlRegister > 0 && searchLog.anzahl === 0) {
+    abgleich.push({
+      art: 'hinweis',
+      text: 'Es stehen Quellen im Register, aber research/search-log.md ist noch leer — trage deine bisherigen Suchen dort ein (Datenbank, Suchstring, Treffer), das dient der Nachvollziehbarkeit der Recherche und einem etwaigen Methodenteil.',
+      pfad: rel(PATHS.searchLog),
     })
   }
 
@@ -970,6 +1019,7 @@ export async function readAll() {
     plaene,
     builds,
     setup,
+    searchLog,
     abgleich,
     // Nur eine ECHTE Empfehlung zeigen (vorgaben.md tatsaechlich von /vorgaben ausgefuellt) -- die
     // unausgefuellte Vorlage nennt in ihrem generischen Zielpfad-Hinweis ("-> abzulegen unter

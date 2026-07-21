@@ -690,6 +690,42 @@ test('Diskrepanz-Banner: Entscheidung aus einem Dokument zeigt "Datei ansehen" s
   }
 })
 
+// Regressionstest (Testlauf-Befund): research/search-log.md blieb leer, obwohl 16 Quellen bereits
+// im Register standen -- niemand forderte die Datei ein. Der Server meldet diese Diskrepanz jetzt als
+// gewoehnlichen Abgleich-Hinweis mit pfad (s. readAll() in projekt.mjs); die Oberflaeche braucht dafuer
+// KEINEN neuen Mechanismus -- derselbe generische "Datei ansehen"-Zweig wie bei anderen Befunden mit
+// pfad muss greifen (kein Klären-Formular, das ist nur der 'entscheidung'-Art vorbehalten).
+test('Diskrepanz-Banner: Hinweis mit pfad (z.B. leeres Suchprotokoll) zeigt "Datei ansehen" ohne Klären-Formular', async () => {
+  const urspruenglichesFetch = global.fetch
+  let angefragterPfad = null
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/datei')) angefragterPfad = String(pfad)
+    return { ok: true, json: async () => ({ text: 'Inhalt' }) }
+  }
+  try {
+    const p = leererProjekt()
+    p.abgleich = [{
+      art: 'hinweis',
+      text: 'Es stehen Quellen im Register, aber research/search-log.md ist noch leer — trage deine bisherigen Suchen dort ein, das dient der Nachvollziehbarkeit der Recherche und einem etwaigen Methodenteil.',
+      pfad: 'projekt/research/search-log.md',
+    }]
+    speise({ projekt: p, runs: [] })
+
+    const zeile = dom.querySelector('.abgleich-zeile.hinweis')
+    assert.ok(zeile, 'Hinweis-Zeile muss im Banner erscheinen')
+    assert.ok(!zeile.querySelector('.klaerung-form'), 'kein Klären-Formular fuer einen blossen Hinweis')
+    const knoepfe = [...zeile.querySelectorAll('.tat')]
+    assert.ok(!knoepfe.some((b) => b.textContent === 'Klären'), 'kein Klären-Knopf ausserhalb der Art "entscheidung"')
+    const btn = knoepfe.find((b) => b.textContent === 'Datei ansehen')
+    assert.ok(btn, 'Datei-ansehen-Knopf muss ueber den generischen pfad-Zweig erscheinen')
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.match(angefragterPfad, /search-log\.md/)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
 // Regressionstest (Nutzer-Befund): "sehr viele Entscheidung-noetig-Fenster, keine Ahnung wo ich was
 // entscheiden kann" -- bisher gab es fuer eine offene Rueckfrage nur "Datei ansehen" (read-only).
 test('Diskrepanz-Banner: "Klären" beantwortet eine offene Rückfrage direkt im Banner', async () => {
