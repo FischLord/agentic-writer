@@ -7,6 +7,22 @@
  * SDK-Turns umfassen (Tor-Pausen, Chat-Nachrichten, Fortsetzungen), Token-Deltas und total_cost_usd
  * werden ueber alle Turns eines Laufs aufsummiert (s. engine.mjs) und erst beim Laufende als EIN
  * Eintrag geschrieben.
+ *
+ * Format eines Eintrags:
+ *   {
+ *     runId, art, titel, datum,
+ *     inputTokens, outputTokens, kostenUsd,   // Gesamtsumme des Laufs
+ *     modelle?: {                             // OPTIONAL: Aufschluesselung nach Modell
+ *       "claude-opus-4-8": { inputTokens, outputTokens, kostenUsd },
+ *       ...
+ *     }
+ *   }
+ *
+ * `modelle` ist bewusst optional und darf von Lesern nie vorausgesetzt werden: Eintraege aus
+ * Laeufen vor dieser Erweiterung haben es nicht, und ein SDK ohne modelUsage liefert es auch
+ * kuenftig nicht. Die Datei wird nie migriert — sie ist reine Historie, ein nachtraegliches
+ * Umschreiben alter Eintraege wuerde nur Zahlen erfinden, die damals nicht erhoben wurden.
+ * `inputTokens` schliesst je Modell die Cache-Token ein, genau wie die Gesamtsumme (s. stream.mjs).
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'

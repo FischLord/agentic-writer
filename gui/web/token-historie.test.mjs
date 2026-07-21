@@ -11,7 +11,7 @@ test('leere Historie -> alle Werte 0', () => {
   const agg = aggregiereHistorie([], '2026-07-20')
   assert.deepEqual(agg, {
     anzahlLaeufe: 0, gesamtTokens: 0, gesamtKosten: 0,
-    heuteTokens: 0, heuteKosten: 0, proTagTokens: 0, proLaufTokens: 0,
+    heuteTokens: 0, heuteKosten: 0, proTagTokens: 0, proLaufTokens: 0, proModell: [],
   })
 })
 
@@ -52,4 +52,68 @@ test('fehlende inputTokens/outputTokens/kostenUsd zaehlen als 0, nicht NaN', () 
   assert.equal(agg.gesamtTokens, 0)
   assert.equal(agg.gesamtKosten, 0)
   assert.ok(!Number.isNaN(agg.proLaufTokens))
+})
+
+// Neu: Kosten-Aufschluesselung pro Modell (Server liefert `modelle` optional pro Eintrag, siehe
+// STATUS.md/GUI-Auftrag). Alte Eintraege ohne `modelle` duerfen die Summe nicht verfaelschen.
+test('Aggregation pro Modell ueber mehrere Eintraege', () => {
+  const eintraege = [
+    {
+      datum: '2026-07-19T10:00:00.000Z', inputTokens: 1000, outputTokens: 500, kostenUsd: 0.15,
+      modelle: {
+        'claude-opus-4-8': { inputTokens: 800, outputTokens: 400, kostenUsd: 0.12 },
+        'claude-sonnet-5': { inputTokens: 200, outputTokens: 100, kostenUsd: 0.03 },
+      },
+    },
+    {
+      datum: '2026-07-20T10:00:00.000Z', inputTokens: 500, outputTokens: 100, kostenUsd: 0.05,
+      modelle: { 'claude-opus-4-8': { inputTokens: 500, outputTokens: 100, kostenUsd: 0.05 } },
+    },
+  ]
+  const agg = aggregiereHistorie(eintraege, '2026-07-20')
+  assert.equal(agg.proModell.length, 2)
+  // absteigend nach Kosten -- Opus (0.12 + 0.05 = 0.17) vor Sonnet (0.03)
+  assert.equal(agg.proModell[0].modell, 'claude-opus-4-8')
+  assert.equal(agg.proModell[0].inputTokens, 1300)
+  assert.equal(agg.proModell[0].outputTokens, 500)
+  assert.equal(Math.round(agg.proModell[0].kostenUsd * 100), 17)
+  assert.equal(agg.proModell[1].modell, 'claude-sonnet-5')
+  assert.equal(Math.round(agg.proModell[1].kostenUsd * 100), 3)
+})
+
+test('Eintraege ohne `modelle` (alte Laeufe) erzeugen keine Modellzeile und verfaelschen die Summe nicht', () => {
+  const eintraege = [
+    { datum: '2026-07-20T10:00:00.000Z', inputTokens: 1000, outputTokens: 500, kostenUsd: 0.1 },
+  ]
+  const agg = aggregiereHistorie(eintraege, '2026-07-20')
+  assert.deepEqual(agg.proModell, [])
+  assert.equal(agg.gesamtTokens, 1500)
+  assert.equal(Math.round(agg.gesamtKosten * 100), 10)
+})
+
+test('gemischte Historie (alte Eintraege ohne modelle + neue mit modelle) rechnet korrekt', () => {
+  const eintraege = [
+    { datum: '2026-07-18T10:00:00.000Z', inputTokens: 1000, outputTokens: 0, kostenUsd: 0.1 }, // alt
+    {
+      datum: '2026-07-19T10:00:00.000Z', inputTokens: 2000, outputTokens: 0, kostenUsd: 0.2,
+      modelle: { 'claude-haiku-4-5': { inputTokens: 2000, outputTokens: 0, kostenUsd: 0.2 } },
+    },
+  ]
+  const agg = aggregiereHistorie(eintraege, '2026-07-20')
+  assert.equal(agg.gesamtTokens, 3000, 'der alte Eintrag zaehlt weiter zur Gesamtsumme')
+  assert.equal(agg.proModell.length, 1, 'nur der neue Eintrag traegt eine Modellzeile bei')
+  assert.equal(agg.proModell[0].modell, 'claude-haiku-4-5')
+  assert.equal(agg.proModell[0].inputTokens, 2000)
+})
+
+test('unbekannter Modellname bleibt als Rohname in der Aggregation erhalten', () => {
+  const eintraege = [
+    {
+      datum: '2026-07-20T10:00:00.000Z', inputTokens: 100, outputTokens: 0, kostenUsd: 0.01,
+      modelle: { 'claude-irgendwas-9': { inputTokens: 100, outputTokens: 0, kostenUsd: 0.01 } },
+    },
+  ]
+  const agg = aggregiereHistorie(eintraege, '2026-07-20')
+  assert.equal(agg.proModell.length, 1)
+  assert.equal(agg.proModell[0].modell, 'claude-irgendwas-9')
 })

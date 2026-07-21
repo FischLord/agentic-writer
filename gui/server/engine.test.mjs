@@ -625,3 +625,102 @@ test('abgeschlossener Lauf vermerkt Tokens/Kosten (ueber alle Turns aufsummiert)
   assert.ok(Math.abs(eintrag.kostenUsd - 0.02) < 1e-9) // 0.01 + 0.01 (resultMsg-Default)
   assert.equal(engine.tokenSummen.has(run.id), false, 'Akkumulator muss nach lauf_ende geleert werden')
 })
+
+/** Holt den Historien-Eintrag eines Laufs (das Schreiben passiert asynchron nach lauf_ende). */
+async function warteAufHistorie(runId) {
+  const { leseHistorie } = await import('./token-historie.mjs')
+  for (let i = 0; i < 100; i++) {
+    const eintrag = (await leseHistorie()).find((e) => e.runId === runId)
+    if (eintrag) return eintrag
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  return null
+}
+
+/** Ein Lauf ueber zwei Turns mit Tor-Pause dazwischen; jeder Turn liefert seine eigenen Messages. */
+async function laufMitZweiTurns(engineFactory, titel) {
+  const engine = engineFactory()
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test-modelle', titel })
+  await engine.starte(run, 'los', async (frisch) => (frisch.freigegebeneTore.includes(1) ? null : { tor: 1, frage: 'x' }))
+  await warteAuf(() => ev.some((e) => e.art === 'tor'))
+  await runs.markiereTorFrei(run.id, 1)
+  await engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' })
+  await warteAuf(() => ev.filter((e) => e.art === 'lauf_ende').length === 1)
+  return { engine, run }
+}
+
+test('modelUsage aus zwei Turns desselben Laufs wird je Modell ADDIERT, nicht ueberschrieben', async () => {
+  // Die gefaehrlichste Stelle der Aufschluesselung: ein Lauf umfasst mehrere Turns (Tor-Pause hier),
+  // und jedes result bringt die Zahlen NUR seines Turns. Ein Object.assign statt einer Addition
+  // waere unauffaellig — der Eintrag saehe plausibel aus, zeigte aber nur den letzten Turn.
+  const { engine, run } = await laufMitZweiTurns(
+    () => {
+      let turn = 0
+      return new Engine(function () {
+        const msgs =
+          turn++ === 0
+            ? [
+                initMsg(),
+                toolMsg('Read', { file_path: 'a' }, { input_tokens: 100, output_tokens: 50 }),
+                {
+                  type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01,
+                  modelUsage: {
+                    'claude-opus-4-8': { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.01 },
+                  },
+                },
+              ]
+            : [
+                // Zweiter Turn: dasselbe Modell nochmal (muss addiert werden) PLUS ein zweites,
+                // bisher unbekanntes Modell (muss hinzukommen).
+                toolMsg('Read', { file_path: 'b' }, { input_tokens: 30, cache_read_input_tokens: 60, cache_creation_input_tokens: 10, output_tokens: 20 }),
+                {
+                  type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.025,
+                  modelUsage: {
+                    'claude-opus-4-8': { inputTokens: 30, outputTokens: 15, cacheReadInputTokens: 60, cacheCreationInputTokens: 10, costUSD: 0.02 },
+                    'claude-haiku-4-5': { inputTokens: 0, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.005 },
+                  },
+                },
+              ]
+        return (async function* () { for (const m of msgs) yield m })()
+      })
+    },
+    'Modelle-Test',
+  )
+
+  const eintrag = await warteAufHistorie(run.id)
+  assert.ok(eintrag, 'Eintrag muss in der Historie erscheinen')
+  assert.ok(eintrag.modelle, 'Aufschluesselung muss im Eintrag stehen')
+
+  // Addition ueber beide Turns — bei Ueberschreiben stuende hier 100/15/0.02 (nur Turn 2).
+  // inputTokens je Modell schliesst Cache-Token ein: Turn 2 sind 30 + 60 + 10 = 100.
+  assert.deepEqual(eintrag.modelle['claude-opus-4-8'], { inputTokens: 200, outputTokens: 65, kostenUsd: 0.03 })
+  assert.deepEqual(eintrag.modelle['claude-haiku-4-5'], { inputTokens: 0, outputTokens: 5, kostenUsd: 0.005 })
+
+  // Die Aufschluesselung muss die Gesamtsumme des Laufs genau ausschoepfen — sonst widerspraechen
+  // sich Kopfzeile und Detailansicht.
+  const werte = Object.values(eintrag.modelle)
+  assert.equal(werte.reduce((s, m) => s + m.inputTokens, 0), eintrag.inputTokens)
+  assert.equal(werte.reduce((s, m) => s + m.outputTokens, 0), eintrag.outputTokens)
+  assert.ok(Math.abs(werte.reduce((s, m) => s + m.kostenUsd, 0) - eintrag.kostenUsd) < 1e-9)
+  assert.equal(eintrag.inputTokens, 200) // 100 + (30+60+10)
+  assert.equal(eintrag.outputTokens, 70) // 50 + 20
+  assert.equal(engine.tokenSummen.has(run.id), false)
+})
+
+test('Lauf ohne modelUsage vom SDK: Eintrag traegt gar kein `modelle`-Feld, kein Absturz', async () => {
+  // Aeltere SDK-Versionen (und jede Fake-Message) liefern kein modelUsage. Dann soll das Feld ganz
+  // fehlen statt als leeres Objekt dazustehen — Leser muessen ohnehin mit Alt-Eintraegen ohne
+  // Aufschluesselung umgehen; ein leeres Objekt waere nur ein dritter Fall mehr.
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-ohne-modelle'), toolMsg('Read', { file_path: 'a' }, { input_tokens: 10, output_tokens: 5 }), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test-modelle', titel: 'Ohne Aufschluesselung' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+
+  const eintrag = await warteAufHistorie(run.id)
+  assert.ok(eintrag, 'Eintrag muss trotzdem geschrieben werden')
+  assert.equal('modelle' in eintrag, false, 'kein leeres modelle-Objekt schreiben')
+  assert.equal(eintrag.inputTokens, 10)
+  assert.equal(eintrag.outputTokens, 5)
+})

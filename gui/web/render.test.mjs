@@ -1208,6 +1208,107 @@ test('Token-Statistik-Popover: Klick oeffnet Historie-Aufschluesselung, Klick au
   }
 })
 
+// Neu: Modell-Aufschluesselung im Popover (GUI-Auftrag "Modell-Aufschluesselung in der Anzeige").
+// `modelle` ist am Eintrag optional -- Server liefert es erst ab dieser Erweiterung.
+test('Token-Statistik-Popover: Modell-Aufschluesselung erscheint sortiert nach Kosten absteigend', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/token-historie')) {
+      return {
+        ok: true,
+        json: async () => ({
+          eintraege: [
+            {
+              runId: 'r1', datum: '2026-07-20T09:00:00.000Z', inputTokens: 1000, outputTokens: 0, kostenUsd: 0.15,
+              modelle: {
+                'claude-sonnet-5': { inputTokens: 200, outputTokens: 0, kostenUsd: 0.02 },
+                'claude-opus-4-8': { inputTokens: 800, outputTokens: 0, kostenUsd: 0.13 },
+              },
+            },
+          ],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    dom.getElementById('kosten').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const pop = dom.getElementById('kosten-popover')
+    const zeilen = [...pop.querySelectorAll('.kosten-zeile')].map((z) => z.textContent)
+    const opusIndex = zeilen.findIndex((t) => t.includes('Opus 4.8'))
+    const sonnetIndex = zeilen.findIndex((t) => t.includes('Sonnet 5'))
+    assert.ok(opusIndex !== -1, 'freundlicher Name "Opus 4.8" muss erscheinen, nicht der Rohname')
+    assert.ok(sonnetIndex !== -1, 'freundlicher Name "Sonnet 5" muss erscheinen')
+    assert.ok(opusIndex < sonnetIndex, 'teuerstes Modell (Opus, 0.13 $) muss vor dem billigeren (Sonnet, 0.02 $) stehen')
+
+    // Popover wieder schliessen, sonst toggelt der naechste Test-Klick es nur zu, statt frische
+    // Daten zu laden (Klick am Knopf toggelt, oeffnet nicht bedingungslos neu).
+    dom.getElementById('kopf-phase').dispatchEvent(new window.Event('click', { bubbles: true }))
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('Token-Statistik-Popover: unbekannter Modellname faellt auf den Rohnamen zurueck', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/token-historie')) {
+      return {
+        ok: true,
+        json: async () => ({
+          eintraege: [{
+            runId: 'r1', datum: '2026-07-20T09:00:00.000Z', inputTokens: 100, outputTokens: 0, kostenUsd: 0.01,
+            modelle: { 'claude-zukunft-99': { inputTokens: 100, outputTokens: 0, kostenUsd: 0.01 } },
+          }],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    dom.getElementById('kosten').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const pop = dom.getElementById('kosten-popover')
+    assert.match(pop.textContent, /claude-zukunft-99/, 'unbekanntes Modell darf nicht spurlos verschwinden')
+
+    dom.getElementById('kopf-phase').dispatchEvent(new window.Event('click', { bubbles: true }))
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('Token-Statistik-Popover: ohne Modelldaten (nur alte Eintraege) bleibt die Aufschluesselung ganz weg', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/token-historie')) {
+      return {
+        ok: true,
+        json: async () => ({
+          eintraege: [
+            { runId: 'r1', datum: '2026-07-20T09:00:00.000Z', inputTokens: 1000, outputTokens: 0, kostenUsd: 0.1 },
+          ],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    dom.getElementById('kosten').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const pop = dom.getElementById('kosten-popover')
+    assert.equal(pop.querySelector('.kosten-trenner'), null, 'kein Trenner ohne Modelldaten -- keine leere Aufschluesselung zeigen')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
 // Regressionstest: OpenAlex-Quellenvorschläge (reine Vorschlagsschicht, Grundgesetz 3 bleibt
 // unangetastet -- kein "Übernehmen"-Knopf, nur externe Links zum manuellen Sichten/Herunterladen).
 test('Quellen-Vorschläge: Knopf öffnet Overlay, Suche (debounced) zeigt Treffer mit externen Links', async () => {

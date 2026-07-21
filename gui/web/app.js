@@ -1072,6 +1072,17 @@ $('kosten').onclick = async () => {
     alert(e.message)
   }
 }
+// Freundliche Anzeigenamen fuer die Modell-Aufschluesselung -- ein Rohname wie "claude-opus-4-8"
+// sagt einer Laiin nichts. Unbekannte (z.B. kuenftige) Modelle fallen auf den Rohnamen zurueck,
+// damit sie sichtbar bleiben statt als leere Zeile zu verschwinden.
+const MODELL_NAMEN = {
+  'claude-opus-4-8': 'Opus 4.8',
+  'claude-sonnet-5': 'Sonnet 5',
+  'claude-haiku-4-5': 'Haiku 4.5',
+  'claude-haiku-4-5-20251001': 'Haiku 4.5',
+}
+const modellName = (roh) => MODELL_NAMEN[roh] || roh
+
 function renderKostenPopover(eintraege) {
   const pop = $('kosten-popover')
   pop.innerHTML = ''
@@ -1089,6 +1100,15 @@ function renderKostenPopover(eintraege) {
   zeile('Insgesamt', `${tokenText(agg.gesamtTokens)} · ${agg.gesamtKosten.toFixed(2)} $`)
   zeile('Ø pro Lauf', agg.anzahlLaeufe ? tokenText(agg.proLaufTokens) : '—')
   zeile('Ø pro Tag', agg.proTagTokens ? tokenText(agg.proTagTokens) : '—')
+  // Aufschluesselung pro Modell nur, wenn es ueberhaupt Daten dazu gibt -- alte Laeufe (vor der
+  // Erweiterung um `modelle`) liefern keine, dann gibt es hier nichts zu zeigen statt einer leeren
+  // Tabelle, die den Menschen zum voreiligen Fehlersuchen verleiten wuerde.
+  if (agg.proModell.length) {
+    pop.append(el('hr', 'kosten-trenner'))
+    for (const m of agg.proModell) {
+      zeile(modellName(m.modell), `${tokenText(m.inputTokens + m.outputTokens)} · ${m.kostenUsd.toFixed(2)} $`)
+    }
+  }
 }
 document.addEventListener('click', (e) => {
   const pop = $('kosten-popover')

@@ -102,11 +102,42 @@ export function* uebersetze(msg) {
       turns: msg.num_turns ?? null,
       kostenUsd: msg.total_cost_usd ?? null,
       ergebnis: typeof msg.result === 'string' ? msg.result : null,
+      // Aufschluesselung nach Modell (SDK: result.modelUsage). Hier BEREITS NORMALISIERT statt roh
+      // durchgereicht: die Regel, was als "input" zaehlt (inkl. Cache-Token), gehoert an dieselbe
+      // Stelle wie beim usage-Ereignis oben — sonst driften Gesamtsumme und Aufschluesselung
+      // auseinander, sobald eine der beiden Stellen angefasst wird. `null`, wenn das SDK nichts
+      // liefert (aeltere SDK-Versionen, Fake-Messages in Tests).
+      modelle: modellNutzung(msg.modelUsage),
     }
     return
   }
 
   // Alles andere ist fuer das Cockpit Rauschen — bewusst verschluckt.
+}
+
+/**
+ * SDK-`modelUsage` (Record<Modellname, ModelUsage>) -> das Format, das bis in die Token-Historie
+ * durchgereicht wird: { "<modell>": { inputTokens, outputTokens, kostenUsd } }.
+ *
+ * `inputTokens` schliesst die Cache-Token ein (inputTokens + cacheReadInputTokens +
+ * cacheCreationInputTokens) — exakt wie das usage-Ereignis oben die Gesamtsumme bildet. Nur so
+ * ergibt die Summe ueber alle Modelle wieder die Gesamtsumme des Laufs.
+ *
+ * Liefert `null` (nicht {}), wenn nichts da ist: ein fehlendes Feld soll spaeter im Historien-
+ * Eintrag ganz WEGGELASSEN werden, nicht als leeres Objekt erscheinen.
+ */
+function modellNutzung(roh) {
+  if (!roh || typeof roh !== 'object') return null
+  const raus = {}
+  for (const [modell, n] of Object.entries(roh)) {
+    if (!n || typeof n !== 'object') continue
+    raus[modell] = {
+      inputTokens: (n.inputTokens || 0) + (n.cacheReadInputTokens || 0) + (n.cacheCreationInputTokens || 0),
+      outputTokens: n.outputTokens || 0,
+      kostenUsd: n.costUSD || 0,
+    }
+  }
+  return Object.keys(raus).length ? raus : null
 }
 
 function subagentVon(msg) {

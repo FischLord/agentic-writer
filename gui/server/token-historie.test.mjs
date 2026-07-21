@@ -38,6 +38,43 @@ test('vermerkeLauf: viele parallele Aufrufe verlieren keinen Eintrag (serialisie
   assert.equal(eintraege.length, vorher + 30)
 })
 
+test('vermerkeLauf: Aufschluesselung nach Modell ueberlebt den Roundtrip unveraendert', async () => {
+  await vermerkeLauf({
+    runId: 'r-modelle', art: 'kapitel', titel: 'K2', datum: '2026-07-21T10:00:00.000Z',
+    inputTokens: 801, outputTokens: 135, kostenUsd: 0.15,
+    modelle: {
+      'claude-opus-4-8': { inputTokens: 800, outputTokens: 130, kostenUsd: 0.12 },
+      'claude-haiku-4-5': { inputTokens: 1, outputTokens: 5, kostenUsd: 0.03 },
+    },
+  })
+  const eintrag = (await leseHistorie()).find((e) => e.runId === 'r-modelle')
+  assert.deepEqual(eintrag.modelle, {
+    'claude-opus-4-8': { inputTokens: 800, outputTokens: 130, kostenUsd: 0.12 },
+    'claude-haiku-4-5': { inputTokens: 1, outputTokens: 5, kostenUsd: 0.03 },
+  })
+})
+
+test('alter Eintrag ohne `modelle` bleibt lesbar (Rueckwaertskompatibilitaet, keine Migration)', async () => {
+  // Die Historie wird nie migriert: fuer Laeufe von vor dieser Erweiterung wurde die
+  // Aufschluesselung schlicht nicht erhoben, ein Nachtragen wuerde nur Zahlen erfinden.
+  const datei = path.join(tmp, 'token-historie.json')
+  fs.writeFileSync(datei, JSON.stringify([
+    { runId: 'alt-ohne-modelle', art: 'kapitel', titel: 'K1', datum: '2026-07-01T10:00:00.000Z', inputTokens: 50, outputTokens: 20, kostenUsd: 0.05 },
+  ]), 'utf8')
+  await vermerkeLauf({
+    runId: 'neu-mit-modellen', art: 'kapitel', titel: 'K2', datum: '2026-07-21T10:00:00.000Z',
+    inputTokens: 10, outputTokens: 5, kostenUsd: 0.01,
+    modelle: { 'claude-opus-4-8': { inputTokens: 10, outputTokens: 5, kostenUsd: 0.01 } },
+  })
+  const eintraege = await leseHistorie()
+  const alt = eintraege.find((e) => e.runId === 'alt-ohne-modelle')
+  const neu = eintraege.find((e) => e.runId === 'neu-mit-modellen')
+  assert.ok(alt, 'der alte Eintrag darf beim Anhaengen nicht verlorengehen')
+  assert.equal(alt.modelle, undefined)
+  assert.equal(alt.inputTokens, 50) // unveraendert, nicht "repariert"
+  assert.equal(neu.modelle['claude-opus-4-8'].inputTokens, 10)
+})
+
 test('vermerkeLauf: Deckel bei 2000 Eintraegen, aeltere fallen zuerst raus', async () => {
   // Bulk-Vorbelegung direkt per fs statt ueber vermerkeLauf: das Modul cached nichts (liest bei
   // jedem Aufruf frisch von der Platte), 2000 serialisierte Einzel-Schreibvorgaenge waeren hier nur

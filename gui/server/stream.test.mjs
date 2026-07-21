@@ -68,6 +68,76 @@ test('system/permission_denied ohne den Fix wuerde als Rauschen verschluckt (Kon
   assert.notEqual(events.length, 0, 'permission_denied darf nicht als Rauschen verschluckt werden')
 })
 
+test('result: modelUsage wird als `modelle` normalisiert, Cache-Token zaehlen zu inputTokens', () => {
+  // Dieselbe Regel wie beim usage-Ereignis der Gesamtsumme (input + cache_read + cache_creation).
+  // Waeren die Cache-Token hier ausgelassen, widerspraeche die Aufschluesselung der Gesamtsumme.
+  const msg = {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    total_cost_usd: 0.15,
+    result: 'ok',
+    modelUsage: {
+      'claude-opus-4-8': {
+        inputTokens: 100,
+        outputTokens: 40,
+        cacheReadInputTokens: 900,
+        cacheCreationInputTokens: 20,
+        costUSD: 0.12,
+      },
+      'claude-haiku-4-5': {
+        inputTokens: 10,
+        outputTokens: 5,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        costUSD: 0.03,
+      },
+    },
+  }
+  const [ev] = einsammeln(msg)
+  assert.equal(ev.art, 'ende')
+  assert.deepEqual(ev.modelle, {
+    'claude-opus-4-8': { inputTokens: 1020, outputTokens: 40, kostenUsd: 0.12 }, // 100+900+20
+    'claude-haiku-4-5': { inputTokens: 10, outputTokens: 5, kostenUsd: 0.03 },
+  })
+})
+
+test('result: Summe der Aufschluesselung passt zur Gesamtsumme des usage-Ereignisses', () => {
+  // Ein Turn, ein Modell: was uebersetze() aus der assistant-usage als Gesamtsumme bildet, muss
+  // exakt das sein, was die Aufschluesselung fuer dasselbe Modell ausweist.
+  const [usageEv] = einsammeln({
+    type: 'assistant',
+    message: {
+      role: 'assistant',
+      content: [],
+      usage: { input_tokens: 100, output_tokens: 40, cache_read_input_tokens: 900, cache_creation_input_tokens: 20 },
+    },
+  })
+  const [endeEv] = einsammeln({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    total_cost_usd: 0.12,
+    modelUsage: {
+      'claude-opus-4-8': { inputTokens: 100, outputTokens: 40, cacheReadInputTokens: 900, cacheCreationInputTokens: 20, costUSD: 0.12 },
+    },
+  })
+  assert.equal(usageEv.art, 'usage')
+  assert.equal(endeEv.modelle['claude-opus-4-8'].inputTokens, usageEv.input)
+  assert.equal(endeEv.modelle['claude-opus-4-8'].outputTokens, usageEv.output)
+})
+
+test('result ohne modelUsage: `modelle` ist null, kein Absturz', () => {
+  const [ev] = einsammeln({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01 })
+  assert.equal(ev.art, 'ende')
+  assert.equal(ev.modelle, null)
+})
+
+test('result mit leerem modelUsage: `modelle` ist null (kein leeres Objekt)', () => {
+  const [ev] = einsammeln({ type: 'result', subtype: 'success', is_error: false, modelUsage: {} })
+  assert.equal(ev.modelle, null)
+})
+
 test('package.json pinnt @anthropic-ai/claude-agent-sdk exakt (kein Caret/Range-Praefix)', () => {
   const pkgPfad = fileURLToPath(new URL('../package.json', import.meta.url))
   const pkg = JSON.parse(readFileSync(pkgPfad, 'utf8'))

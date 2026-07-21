@@ -145,8 +145,11 @@ body {
   box-shadow: var(--schatten); padding: 0.6rem 0.8rem; min-width: 13rem;
   display: flex; flex-direction: column; gap: 0.35rem;
 }
-.kosten-zeile { display: flex; justify-content: space-between; gap: 1rem; font-size: var(--fs-s); color: var(--text-leise); }
+.kosten-zeile { display: flex; justify-content: space-between; gap: 1rem; font-size: var(--fs-s); color: var(--text-leise); white-space: nowrap; }
 .kosten-zeile strong { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 650; }
+/* Trennt die Gesamtsummen von der Modell-Aufschluesselung darunter -- die es nur gibt, wenn
+   ueberhaupt Modelldaten vorliegen (siehe renderKostenPopover). */
+.kosten-trenner { border: none; border-top: 1px solid var(--rand); margin: 0.15rem 0; }
 /* Durchgaengiger "laeuft gerade"-Hinweis -- vorher stand der einzige Hinweis nur im Fliesstext der
    Naechster-Schritt-Karte, leicht zu uebersehen (Testlauf-Befund). Erscheint sofort optimistisch
    beim Klick (aktion()), noch bevor die WS-Bestaetigung eintrifft. */

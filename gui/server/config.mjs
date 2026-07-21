@@ -61,6 +61,30 @@ export const PATHS = {
 }
 
 /**
+ * Das Modell, mit dem JEDER Lauf faehrt — fest gesetzt, per GUI_MODEL uebersteuerbar (leer/nicht
+ * gesetzt -> der feste Standard, wie bei GUI_EXTRA_ORIGIN und CSL_STYLES_REPO).
+ *
+ * Warum ueberhaupt festgelegt: Ohne `model` waehlt das SDK, was in der aufrufenden Sitzung gerade
+ * konfiguriert ist. Fuer eine wissenschaftliche Arbeit, deren KI-Nutzung erklaert und dokumentiert
+ * werden muss, ist das nicht tragbar — dieselbe Pipeline liefe je nach Rechner und Tag mit einem
+ * anderen Modell, und es waere hinterher nicht mehr nachvollziehbar, womit die Arbeit entstanden
+ * ist. Der feste Wert macht den Lauf reproduzierbar und die Angabe in der Arbeit ueberpruefbar.
+ *
+ * Bewusst NICHT gesetzt: fallbackModel (SDK-Option fuer ein Ausweichmodell bei Ueberlastung). Ein
+ * automatischer Wechsel auf ein anderes Modell mitten im Lauf wuerde genau die Reproduzierbarkeit
+ * wieder aufweichen, die dieser Eintrag herstellt — das waere eine eigene Entscheidung.
+ */
+export const STANDARD_MODEL = 'claude-opus-4-8'
+
+/** Rein (kein I/O), damit alle Zweige — nicht gesetzt / leer / nur Leerzeichen / echter Wert — in
+ * einem Prozess pruefbar sind; config.mjs selbst liest die ENV nur einmal beim Modul-Laden. */
+export function waehleModell(roh) {
+  return (roh || '').trim() || STANDARD_MODEL
+}
+
+export const MODEL = waehleModell(process.env.GUI_MODEL)
+
+/**
  * Optionen fuer JEDEN query()-Aufruf.
  *
  * settingSources: ['project'] ist Pflicht, nicht Kuer. Ohne die Angabe laedt das SDK per Default
@@ -72,12 +96,15 @@ export const PATHS = {
  * ist das nur, weil die Schreibregeln unabhaengig vom Permission-Modus greifen: die tools-Allowlist
  * der Agents (Linie 1) und der PreToolUse-Hook guard-writes.py (Linie 2, inkl. Pfad-Zaun um das
  * Projektverzeichnis). Beides wurde unter dem SDK empirisch geprueft.
+ *
+ * model: siehe MODEL oben — Reproduzierbarkeit des Laufs.
  */
 export const SDK_BASE_OPTIONS = {
   cwd: REPO,
   settingSources: ['project'],
   permissionMode: 'bypassPermissions',
   allowDangerouslySkipPermissions: true,
+  model: MODEL,
 }
 
 /** Erlaubte Endungen je Ablage-Zweck (Upload-Whitelist). */

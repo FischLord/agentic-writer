@@ -138,7 +138,8 @@ export class Engine extends EventEmitter {
     // Jedes eigene Ereignis mitschneiden (an die Verlaufs-Historie anhaengen).
     this.on('ereignis', (runId, ev) => this._merkeVerlauf(runId, ev))
     // Token-/Kosten-Summe je Lauf (kann mehrere Turns umfassen) fuer die sitzungsuebergreifende
-    // Historie -- runId -> { input, output, kostenUsd }. Wird bei lauf_ende geschrieben und geleert.
+    // Historie -- runId -> { input, output, kostenUsd, modelle }. Wird bei lauf_ende geschrieben
+    // und geleert.
     this.tokenSummen = new Map()
     this.on('ereignis', (runId, ev) => this._trackKosten(runId, ev))
   }
@@ -146,14 +147,19 @@ export class Engine extends EventEmitter {
   _trackKosten(runId, ev) {
     let summe = this.tokenSummen.get(runId)
     if (!summe) {
-      summe = { input: 0, output: 0, kostenUsd: 0 }
+      summe = { input: 0, output: 0, kostenUsd: 0, modelle: {} }
       this.tokenSummen.set(runId, summe)
     }
     if (ev.art === 'usage') {
       summe.input += ev.input || 0
       summe.output += ev.output || 0
-    } else if (ev.art === 'ende' && ev.kostenUsd != null) {
-      summe.kostenUsd += ev.kostenUsd
+    } else if (ev.art === 'ende') {
+      if (ev.kostenUsd != null) summe.kostenUsd += ev.kostenUsd
+      // Jedes Turn-Ende bringt die Aufschluesselung SEINES Turns. Ein Lauf umfasst mehrere Turns
+      // (Tor-Pausen, Fortsetzungen, freie Nachrichten) -- deshalb je Modell ADDIEREN und nicht
+      // ersetzen: sonst zaehlte am Ende nur der letzte Turn, und die Aufschluesselung stuende im
+      // Widerspruch zur Gesamtsumme oben, die ueber alle Turns laeuft.
+      if (ev.modelle) addiereModelle(summe.modelle, ev.modelle)
     } else if (ev.art === 'lauf_ende') {
       this.tokenSummen.delete(runId)
       if (summe.input || summe.output || summe.kostenUsd) {
@@ -168,6 +174,10 @@ export class Engine extends EventEmitter {
               inputTokens: summe.input,
               outputTokens: summe.output,
               kostenUsd: summe.kostenUsd,
+              // Optionales Feld: hat kein Turn eine Aufschluesselung geliefert, wird es GANZ
+              // weggelassen (kein leeres Objekt) -- Leser muessen ohnehin mit Alt-Eintraegen ohne
+              // `modelle` umgehen koennen, ein leeres Objekt waere nur ein dritter Fall mehr.
+              ...(Object.keys(summe.modelle).length ? { modelle: summe.modelle } : {}),
             }),
           )
           .catch(() => {})
@@ -462,6 +472,20 @@ export class Engine extends EventEmitter {
     if (fortsetzung && !abort.signal.aborted) {
       this._laufeTurn(fortsetzung.run, fortsetzung.prompt)
     }
+  }
+}
+
+/**
+ * Addiert die Modell-Aufschluesselung EINES Turns auf den Laufs-Akkumulator. Bekannte Modelle
+ * wachsen, neue kommen hinzu — ein Lauf kann durchaus mehrere Modelle sehen (Subagenten, ein
+ * spaeter geaenderter GUI_MODEL-Standard bei fortgesetztem Lauf).
+ */
+function addiereModelle(ziel, zusatz) {
+  for (const [modell, n] of Object.entries(zusatz)) {
+    const bisher = ziel[modell] || (ziel[modell] = { inputTokens: 0, outputTokens: 0, kostenUsd: 0 })
+    bisher.inputTokens += n.inputTokens || 0
+    bisher.outputTokens += n.outputTokens || 0
+    bisher.kostenUsd += n.kostenUsd || 0
   }
 }
 
