@@ -1159,6 +1159,18 @@ test('CSL-Suche: Knopf oeffnet Overlay, Eingabe sucht (debounced), Klick ueberni
 
 // Regressionstest: die Kopfzeilen-Anzeige zeigte bisher nur eine einzelne Zahl fuer die laufende
 // (per Reload verlorene) Browser-Sitzung -- keine Historie ueber Sitzungen/Tage hinweg.
+// Regression: der Knopf war vor dem ersten Token-Ereignis textlos und schrumpfte damit auf wenige
+// Pixel -- die Kostenuebersicht war beim Laden (und nach jedem Reload) faktisch unsichtbar, weil
+// renderKosten() ausschliesslich im Token-Handler lief.
+test('Token-Statistik: Knopf ist schon vor dem ersten Lauf beschriftet', () => {
+  const knopf = dom.getElementById('kosten')
+  assert.ok(knopf, 'Kosten-Knopf muss existieren')
+  assert.ok(
+    knopf.textContent.trim().length > 0,
+    'Der Knopf braucht beim Laden eine Beschriftung — ohne Text ist er auf dem Bildschirm nicht auffindbar',
+  )
+})
+
 test('Token-Statistik-Popover: Klick oeffnet Historie-Aufschluesselung, Klick ausserhalb schliesst', async () => {
   const urspruenglichesFetch = global.fetch
   const heute = new Date().toISOString().slice(0, 10)

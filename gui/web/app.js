@@ -1598,4 +1598,12 @@ themeSchalter.onclick = () => {
 
 // ---------------------------------------------------------------- Start
 
+// Die Kosten-Anzeige einmal beschriften, BEVOR das erste Token-Ereignis kommt. Sonst bleibt der
+// Knopf textlos -- und ein textloser Knopf ist hier nicht bloss unbeschriftet, sondern schrumpft auf
+// wenige Pixel zusammen und ist auf dem Bildschirm faktisch nicht vorhanden. Da renderKosten() bisher
+// ausschliesslich im Token-Handler lief, war die Kostenuebersicht vor dem ersten Lauf unsichtbar --
+// und nach jedem Reload wieder, weil sitzungTokens nur im Browser-Tab lebt (die Historie im Popover
+// ist davon unabhaengig und ueberdauert Sitzungen).
+renderKosten()
+
 verbinde()
