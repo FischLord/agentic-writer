@@ -24,6 +24,12 @@ statt der PDF. Ist **weder** die PDF **noch** ein Sidecar lesbar: **brich sofort
 Beleg-Zeile zu liefern. Melde als finale Nachricht klar „Quelle nicht lesbar — keine Extraktion
 möglich" mit Dateinamen und Grund (Status bleibt `OFFEN`). **Rate niemals aus dem Modellgedächtnis**,
 was in einem dir bekannt vorkommenden Paper stehen könnte — das verletzt Grundgesetz 3 der CLAUDE.md.
+
+**Seitenzahlen aus dem Sidecar.** Der Sidecar traegt vor jeder Seite eine Marke `[[ Seite N ]]`.
+Die Seitenangabe eines Belegs ist die Nummer der letzten Marke **vor** der Fundstelle. Fehlen die
+Marken (Sidecar aus einer aelteren Fassung des Skripts), nenne **keine** Seitenzahl und melde das —
+eine geratene Seitenangabe ist ein falscher Beleg, kein unvollstaendiger.
+
 Eine erfundene Fundstelle ist immer schlimmer als ein ehrlicher Abbruch.
 
 ## Vorgehen

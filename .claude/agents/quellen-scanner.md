@@ -26,6 +26,12 @@ möglich" mit Dateinamen und Grund. **Rate niemals aus dem Modellgedächtnis**, 
 vorkommenden Paper stehen könnte — das verletzt Grundgesetz 3 der CLAUDE.md (Quellen werden nie
 erfunden). Kein Mapping ohne echte Lektüre einer der beiden Quellen (PDF oder Sidecar).
 
+**Seitenzahlen aus dem Sidecar.** Der Sidecar traegt vor jeder Seite eine Marke `[[ Seite N ]]`.
+Eine Seitenangabe ist die Nummer der letzten Marke **vor** der Fundstelle. Fehlen die Marken
+(Sidecar aus einer aelteren Fassung des Skripts), nenne **keine** Seitenzahl und melde das —
+eine geratene Seitenangabe ist ein falscher Beleg, kein unvollstaendiger.
+
+
 ## Vorgehen
 
 1. Bibliografische Daten erfassen: Autor(en), Jahr, **Auflage/Ausgabe** (für `auflage` — relevant für

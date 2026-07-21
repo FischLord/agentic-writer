@@ -42,6 +42,26 @@ TEXT_DIR = SOURCES / "_text"
 PYMUPDF_TIMEOUT_SEKUNDEN = 120
 
 
+def mit_seitenmarken(seiten):
+    """Setzt vor jede Seite eine eindeutige, greppbare Marke.
+
+    Warum das kein Luxus ist: Nach dem Zitations-Gesetz (CLAUDE.md, Abschnitt 2) gehoert zu jedem
+    Beleg eine Seitenangabe, und der exzerpt-agent liest NUR den Sidecar (das Read-Werkzeug kann die
+    PDF ohne poppler nicht oeffnen). Steht die Seitenzahl nicht im Text, kann er sie nicht ermitteln
+    — er muesste raten, und Raten ist hier genau das, was Grundgesetz 3 verbietet.
+
+    Frueher trug nur der pdftotext-Pfad Seitengrenzen (Formfeeds, \\x0c); der PyMuPDF-Pfad fuegte die
+    Seiten mit '\\n' zusammen und verlor sie ersatzlos. Welcher Pfad greift, haengt allein davon ab,
+    ob `pdftotext` auf der PATH des aufrufenden Prozesses liegt — unter Git Bash ja, unter nativem
+    Windows (und damit beim Start der GUI ueber Cockpit-starten.bat) nein. Dieselbe Quelle war also
+    je nach Startweg belegbar oder nicht. Beide Pfade laufen darum jetzt durch diese Funktion.
+    """
+    teile = []
+    for nr, text in enumerate(seiten, start=1):
+        teile.append(f"[[ Seite {nr} ]]\n{text}")
+    return "\f".join(teile)
+
+
 def per_pdftotext(pdf):
     """Text via die pdftotext-CLI (poppler-utils) — bevorzugt, kein Python-Paket noetig."""
     if not shutil.which("pdftotext"):
@@ -52,7 +72,14 @@ def per_pdftotext(pdf):
             capture_output=True, timeout=120, check=False,
         )
         if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.decode("utf-8", errors="replace")
+            roh = r.stdout.decode("utf-8", errors="replace")
+            # pdftotext trennt Seiten bereits mit Formfeed. Ein abschliessender Formfeed am Ende der
+            # letzten Seite wuerde sonst eine leere Extraseite erzeugen und alle Zaehlungen um eins
+            # verschieben, sobald jemand die Marken zaehlt statt sie zu lesen.
+            seiten = roh.split("\f")
+            if seiten and not seiten[-1].strip():
+                seiten.pop()
+            return mit_seitenmarken(seiten)
     except Exception:
         pass
     return None
@@ -67,7 +94,9 @@ def _pymupdf_extrahieren(pdf):
     with fitz.open(pdf) as doc:
         for seite in doc:
             seiten.append(seite.get_text())
-    volltext = "\n".join(seiten)
+    # Seitenweise zusammensetzen (NICHT mit '\n' verketten): sonst geht die Seitengrenze verloren
+    # und mit ihr die Grundlage jeder Seitenangabe im Beleg. Siehe mit_seitenmarken().
+    volltext = mit_seitenmarken(seiten)
     return volltext if volltext.strip() else None
 
 

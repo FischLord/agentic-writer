@@ -23,6 +23,12 @@ das.
    lass die Quelle auf `GESCANNT`/`GEPRUEFT` mit der Rückfrage „technisch nicht lesbar, Grund: …". Rate
    nie aus dem Modellgedächtnis über Inhalt oder Eignung eines dir bekannt vorkommenden Papers
    (Grundgesetz 3 der CLAUDE.md).
+
+**Seitenzahlen aus dem Sidecar.** Der Sidecar traegt vor jeder Seite eine Marke `[[ Seite N ]]`.
+Eine Seitenangabe ist die Nummer der letzten Marke **vor** der Fundstelle. Fehlen die Marken
+(Sidecar aus einer aelteren Fassung des Skripts), nenne **keine** Seitenzahl und melde das —
+eine geratene Seitenangabe ist ein falscher Beleg, kein unvollstaendiger.
+
 1. **Existenz**: Liegt die Datei wirklich in `sources/`? Ohne Datei nie `CITABLE`.
 2. **Identität**: Stimmen bibliografische Daten und Zitierschlüssel? Halte die **Auflage/Ausgabe** fest
    (Spalte `auflage`) — die Seitenzahlen späterer Exzerpte hängen davon ab.
