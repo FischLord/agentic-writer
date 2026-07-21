@@ -19,11 +19,27 @@ Wiederholbar/idempotent: verarbeitet nur PDFs ohne (oder mit leerem) Sidecar. Ei
 Extraktion wird laut gemeldet (stderr + Zusammenfassung), nie still uebersprungen — der Aufrufer
 (Skill oder Mensch) muss wissen, welche Quelle technisch ungelesen bleibt.
 
+Pruefsummen gegen stille Veralterung: "kein Sidecar vorhanden" ist nicht der einzige Weg, wie eine
+Quelle ungeprueft bleiben kann. Wird eine PDF in projekt/sources/ AUSGETAUSCHT (andere Auflage,
+korrigierte Fassung, versehentlich ueberschrieben), aendert sich ihr Dateiname nicht — der reine
+Existenz-/Groessencheck oben wuerde den ALTEN Sidecar fuer immer weiterbenutzen. Nach dem
+Zitations-Gesetz (CLAUDE.md, Abschnitt 2) sind Seitenzahlen an die konkrete Auflage gebunden; ein
+stiller Auflagenwechsel macht dann alle daraus bereits gewonnenen Seitenangaben still falsch, ohne
+dass irgendwer es merkt. Darum legt dieses Skript zu jedem Sidecar zusaetzlich eine SHA-256-Pruefsumme
+der Quell-PDF ab (projekt/sources/_text/<name>.sha256) und vergleicht sie bei jedem Lauf neu:
+gleich -> Sidecar bleibt wie er ist; abweichend -> Quelle wurde ausgetauscht, Sidecar wird neu erzeugt
+UND laut gemeldet (die Kategorie "veraltet" unten), damit bereits genutzte Seitenangaben aus dieser
+Quelle nachgeprueft werden. Fehlt die .sha256-Datei bei einem vorhandenen Sidecar (z. B. weil der
+Sidecar noch aus einer Fassung dieses Skripts vor der Pruefsummen-Erweiterung stammt), wird sie
+schlicht nachgetragen, OHNE den Sidecar neu zu erzeugen — das ist der normale, stille Uebergangsfall
+und kein Alarm.
+
 Aufruf:   python .claude/scripts/pdf-text-sidecar.py
 Exit-Code ist immer 0 (auch bei einzelnen Fehlschlaegen) — die Zusammenfassung traegt die Information,
 der Aufrufer entscheidet ueber die Konsequenz (z. B. keinen Scanner fuer diese Datei starten).
 """
 
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -146,6 +162,54 @@ def schreibe_sidecar(ziel, text):
     tmp.replace(ziel)
 
 
+PRUEFSUMME_BLOCKGROESSE = 1024 * 1024  # 1 MiB je Lesevorgang
+
+
+def berechne_sha256(pdf):
+    """SHA-256 der Quell-PDF, blockweise gelesen.
+
+    Blockweise, nicht `pdf.read_bytes()`: Quell-PDFs koennen mehrere hundert MB gross sein: die ganze
+    Datei auf einmal in den Speicher zu lesen nur um eine Pruefsumme zu bilden, waere unnoetiger
+    Speicherdruck fuer etwas, das `hashlib` inkrementell genauso gut kann.
+    """
+    h = hashlib.sha256()
+    with open(pdf, "rb") as f:
+        for block in iter(lambda: f.read(PRUEFSUMME_BLOCKGROESSE), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def sha256_pfad(pdf):
+    return TEXT_DIR / (pdf.stem + ".sha256")
+
+
+def lies_gespeicherte_pruefsumme(pdf):
+    """Liest die zuletzt abgelegte Pruefsumme, oder None wenn keine (verwertbare) Datei existiert.
+
+    Ein unerwartetes Format (z. B. von Hand angefasst) wird wie "fehlt" behandelt: lieber die
+    Pruefsumme sauber neu ablegen, als auf kaputten Daten weiterzuentscheiden.
+    """
+    pfad = sha256_pfad(pdf)
+    if not pfad.exists():
+        return None
+    try:
+        kopf = pfad.read_text(encoding="utf-8").strip().split("  ", 1)[0]
+    except Exception:
+        return None
+    return kopf if len(kopf) == 64 else None
+
+
+def schreibe_pruefsumme(pdf, digest):
+    """Legt die Pruefsumme im sha256sum-Format ab — EIN fester Vertrag, an den sich ein anderes
+    Werkzeug haelt: eine Zeile `<64 Hex-Zeichen kleingeschrieben><zwei Leerzeichen><Dateiname>`. Atomar
+    wie schreibe_sidecar(), aus demselben Grund (kein abgeschnittener Rest bei Abbruch)."""
+    zeile = f"{digest}  {pdf.name}\n"
+    ziel = sha256_pfad(pdf)
+    tmp = ziel.with_name(ziel.name + ".tmp")
+    tmp.write_text(zeile, encoding="utf-8")
+    tmp.replace(ziel)
+
+
 def main():
     if not SOURCES.is_dir():
         print(f"Kein Quellordner: {SOURCES}", file=sys.stderr)
@@ -156,17 +220,50 @@ def main():
         print("Keine PDFs in projekt/sources/.")
         return 0
 
-    erzeugt, vorhanden, fehlgeschlagen = [], [], []
+    erzeugt, vorhanden, veraltet, nachgetragen, fehlgeschlagen = [], [], [], [], []
     for pdf in pdfs:
         ziel = TEXT_DIR / (pdf.stem + ".txt")
-        if ziel.exists() and ziel.stat().st_size > 0:
-            vorhanden.append(pdf.name)
-            continue
+        hat_sidecar = ziel.exists() and ziel.stat().st_size > 0
+
+        try:
+            aktuelle_pruefsumme = berechne_sha256(pdf)
+        except Exception as e:
+            # Ohne Pruefsumme koennen wir Alt-gegen-Neu nicht beurteilen. Ein vorhandener Sidecar
+            # bleibt dann einfach stehen (besser als ihn grundlos neu zu erzeugen); eine noch fehlende
+            # PDF-Extraktion versuchen wir trotzdem -- das eine hat mit dem anderen nichts zu tun.
+            print(f"  ! Pruefsumme fuer {pdf.name} nicht berechenbar: {e}", file=sys.stderr)
+            aktuelle_pruefsumme = None
+
+        if hat_sidecar:
+            if aktuelle_pruefsumme is None:
+                vorhanden.append(pdf.name)
+                continue
+            gespeicherte_pruefsumme = lies_gespeicherte_pruefsumme(pdf)
+            if gespeicherte_pruefsumme is None:
+                # Sidecar aus einer Fassung dieses Skripts vor der Pruefsummen-Erweiterung -- der
+                # normale, stille Uebergangsfall. Sidecar bleibt unangetastet, nur die Pruefsumme
+                # wird nachgetragen.
+                schreibe_pruefsumme(pdf, aktuelle_pruefsumme)
+                nachgetragen.append(pdf.name)
+                continue
+            if gespeicherte_pruefsumme == aktuelle_pruefsumme:
+                vorhanden.append(pdf.name)
+                continue
+            # Pruefsumme weicht ab: die Quelldatei wurde ausgetauscht (andere Auflage, korrigierte
+            # Fassung, versehentlich ueberschrieben). Der alte Sidecar gehoert nicht mehr zu dieser
+            # Datei -- faellt unten in denselben Extraktionspfad wie eine neue PDF, landet aber in der
+            # eigenen, laut gemeldeten Kategorie "veraltet" statt unter "erzeugt".
+            ziel_kategorie = veraltet
+        else:
+            ziel_kategorie = erzeugt
+
         try:
             text = per_pdftotext(pdf) or per_pymupdf(pdf)
             if text:
                 schreibe_sidecar(ziel, text)
-                erzeugt.append(pdf.name)
+                if aktuelle_pruefsumme is not None:
+                    schreibe_pruefsumme(pdf, aktuelle_pruefsumme)
+                ziel_kategorie.append(pdf.name)
             else:
                 fehlgeschlagen.append(pdf.name)
         except Exception as e:
@@ -178,10 +275,21 @@ def main():
 
     print(
         f"Sidecars erzeugt: {len(erzeugt)}, bereits vorhanden: {len(vorhanden)}, "
-        f"fehlgeschlagen: {len(fehlgeschlagen)}"
+        f"neu erzeugt wegen geaenderter Quelldatei: {len(veraltet)}, "
+        f"Pruefsumme nachgetragen: {len(nachgetragen)}, fehlgeschlagen: {len(fehlgeschlagen)}"
     )
     for n in erzeugt:
         print(f"  neu: {n}")
+    for n in nachgetragen:
+        print(f"  Pruefsumme nachgetragen (Sidecar unveraendert): {n}")
+    if veraltet:
+        print(
+            "QUELLDATEI GEAENDERT -- Sidecar wurde neu erzeugt, bereits genutzte Seitenangaben aus "
+            "dieser Quelle muessen neu geprueft werden (Pruefsumme wich vom Sidecar ab):",
+            file=sys.stderr,
+        )
+        for n in veraltet:
+            print(f"  ! {n}", file=sys.stderr)
     if fehlgeschlagen:
         print(
             "FEHLGESCHLAGEN (weder pdftotext noch PyMuPDF/fitz verfuegbar, oder PDF nicht "
