@@ -284,6 +284,57 @@ Kapitelebene (Grundgesetz 1 bleibt unangetastet):
 18 neue Tests (13 in der ersten Runde + 5 Regressionsguards aus der Nachprüfung), Suite jetzt bei
 **251 GUI-Tests** grün.
 
+### Update (2026-07-21, Aufräumen + Belegkette härten + Modellwahl)
+
+Sitzung ohne Testlauf: Branches konsolidiert, offene Punkte abgearbeitet, das Quellensystem
+recherchiert — und dabei mehr echte Fehler gefunden als geplante Arbeit erledigt.
+
+**Branches: fünf → zwei.** `main` (nur Skills, kein `gui/`) und `gui-cockpit` (die GUI). Der
+Thesis-Testlauf liegt als Tag `archiv/thesis-xai-lauf`; `fix/hook-pfad-zaun` und
+`claude/agentic-academic-writer-…` sind entfallen (beide vollständig enthalten, vor dem Löschen
+geprüft). Details in Abschnitt 10.
+
+**Sechs echte Fehler — keiner davon von Tests gefunden:**
+
+1. **Seitenzahlen gingen verloren.** Der Sidecar trug nur auf dem `pdftotext`-Pfad Seitengrenzen; der
+   PyMuPDF-Pfad fügte die Seiten mit `\n` zusammen und verlor sie ersatzlos. Welcher Pfad greift,
+   hängt allein an der PATH des aufrufenden Prozesses — beim GUI-Start über `Cockpit-starten.bat`
+   griff ausgerechnet der kaputte. Da der `exzerpt-agent` ohne poppler NUR den Sidecar liest, konnte
+   er dort keine Seitenzahl ermitteln, während das Zitations-Gesetz eine verlangt. Beide Pfade
+   schreiben jetzt `[[ Seite N ]]`, 30/30 nachgemessen.
+2. **Korrekturformular zu streng.** Die Begründungspflicht hing am *Wert* des Status statt an seinem
+   *Wechsel* — an einer bereits zitierfähigen Quelle ließ sich kein Tippfehler mehr beheben. Im
+   echten Browser gefunden, kein Test deckte es ab.
+3. **Kostenübersicht unsichtbar.** Vom Nutzer gemeldet. `renderKosten()` lief nur im Token-Handler,
+   also war der Knopf vor dem ersten Lauf (und nach jedem Reload) textlos und damit 13 × 6 px groß.
+   Im Zugänglichkeitsbaum sah er korrekt aus — eine Prüfung allein über den a11y-Baum hätte ihn nie
+   gefunden.
+4. **`stream.mjs` war für Git binär.** Ein rohes NUL-Byte im Quelltext (Trennzeichen beim Hashen der
+   Edit-Signatur) ließ Git die Datei als Binärdatei behandeln: keine Diffs, keine Code-Review — bei
+   der Datei, die den Loop-Wächter füttert. Durch die Escape-Sequenz ersetzt.
+5. **`search-log.md` wurde ignoriert.** Im XAI-Lauf wurden 16 Quellen beschafft und das Protokoll
+   blieb komplett leer. Die Datei existierte, nur forderte sie niemand ein.
+6. **`modelUsage` wurde weggeworfen.** Das SDK liefert die Kosten längst nach Modell aufgeschlüsselt;
+   `stream.mjs` las nur die Gesamtsumme.
+
+**Gebaut:** Register-Korrektur für Quellen (serverseitiger Schreibweg mit eigener Invariantenprüfung,
+weil er den Hook bewusst umgeht) · Build-Gate-Regeln 7+8 (seitengenaue Belegprüfung, Prüfsummen-
+Abgleich) · Sidecar-Prüfsummen gegen stille Veralterung · Suchprotokoll-Hinweis · Typo-Skala (18
+Größen → 6 Tokens) · Modell fest auf `claude-opus-4-8` (per `GUI_MODEL` übersteuerbar) · Kosten pro
+Modell im Popover.
+
+**Verifikation, die über Tests hinausging:** Hook-Regeln 2 und 3 mit einem echten `schreibagent`-
+Subagenten geprüft (beide blockiert — damit ist die als „empirisch zu verifizieren" markierte Annahme
+in `CLAUDE.md` §3 geschlossen) · Seitencheck an einem echten 30-Seiten-Paper gegen beide Nachbarseiten
+geprüft (Off-by-one ausgeschlossen) · PDF-Austausch unter gleichem Dateinamen live nachgestellt ·
+Modell-Aufschlüsselung gegen die Gesamtsumme gegengerechnet.
+
+**Recherche zum Quellensystem** (sechs parallele Subagenten, Ergebnis in
+`gui/RECHERCHE-QUELLENSYSTEM.md`): kein Werkzeugwechsel nötig, aber vier ausdrückliche
+Nicht-Empfehlungen festgehalten, damit sie nicht erneut erwogen werden.
+
+Suite jetzt bei **341 GUI-Tests** grün, dazu 18 Gate-, 36 Sidecar- und 26 Hook-Tests.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)
@@ -308,7 +359,8 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
 ### Dateien (server/)
 | Datei | Zweck |
 |-------|-------|
-| `config.mjs` | Pfade, SDK-Optionen. `AGENTIC_WRITER_REPO` lenkt das bearbeitete Repo um (für Tests/mehrere Arbeiten), `GUI_STATE_DIR` den Betriebszustand. |
+| `config.mjs` | Pfade, SDK-Optionen. `AGENTIC_WRITER_REPO` lenkt das bearbeitete Repo um (für Tests/mehrere Arbeiten), `GUI_STATE_DIR` den Betriebszustand, **`GUI_MODEL`** das Modell (Standard `claude-opus-4-8` — fest gesetzt, damit ein Lauf reproduzierbar ist und nicht von der aufrufenden Sitzung abhängt), `GUI_EXTRA_ORIGIN` eine zusätzliche erlaubte Herkunft (opt-in, Standard leer). |
+| `register-schreiben.mjs` | Der **menschliche** Schreibweg ins Quellen-Register (umgeht den `guard-writes.py`-Hook bewusst und setzt die Invarianten darum selbst durch). |
 | `index.mjs` | HTTP/WS-Server, API-Routen, Upload (Whitelist), statische Auslieferung. |
 | `engine.mjs` | SDK-Motor, Tor-Zustandsmaschine, Ein-Turn-pro-Query mit resume, Verlaufs-Puffer. |
 | `tor-pruefer.mjs` | Tor-Erkennung als **reine Funktion des Lauf-Zustands** (rekonstruierbar nach Neustart). |
@@ -396,7 +448,9 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
 4. **`status.md` kann lügen** → Server zählt am Dateisystem, zeigt Diskrepanzen als Banner.
 
 Zusätzlich gefunden & behoben: ein **echtes Fail-open im Hook** (Schreibzugriff außerhalb des
-Projektverzeichnisses ging durch) → Pfad-Zaun (Regel 0), auf eigenem Branch `fix/hook-pfad-zaun`.
+Projektverzeichnisses ging durch) → Pfad-Zaun (Regel 0), damals auf eigenem Branch
+`fix/hook-pfad-zaun` — dieser Branch ist seit der Konsolidierung am 2026-07-21 entfallen, der Fix
+steckt in `gui-cockpit` (siehe Abschnitt 10).
 
 Zusätzlich in dieser Runde behoben: sieben Nebenläufigkeits-/Korrektheitsfunde im Motor (siehe
 Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für den `bypassPermissions`-Betrieb.
@@ -425,15 +479,26 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
    ein gestrichener Claim, dessen Anker `<!-- claim: KNN-Cxx -->` im Kapitel stehen bleibt, bricht
    `validate-citations.py`; die saubere Variante wäre „entwerten statt löschen" (Claim auf `OFFEN`/
    `UNCERTAIN` zurückstufen, Anker bleibt gültig).
-3. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
+3. **Modellverteilung über die Agenten festlegen** — Vorarbeit steht seit 2026-07-21: das Modell ist
+   fest (`claude-opus-4-8`, per `GUI_MODEL` übersteuerbar) und die Kosten sind **pro Modell** im
+   Popover sichtbar. Die Zuweisung selbst wurde **bewusst auf nach den ersten echten Lauf verschoben**
+   (Nutzer-Entscheidung), damit sie auf gemessenen Zahlen beruht statt auf Schätzung. Vorgeschlagene
+   Richtung: `quellen-scanner` (läuft 16× parallel, macht nur grobe Kartierung), `rechercheplaner`,
+   `stil-agent`, `authentizitaet` und `roter-faden` auf Sonnet; alles Beleg- und Textkritische
+   (`quellenpruefer`, `exzerpt-agent`, `zitations-pruefer`, `argumentation`, `schreibagent`,
+   `kritischer-gutachter`, `final-qa`) bleibt auf Opus. Gesetzt wird das über `model:` im Frontmatter
+   der jeweiligen Agentendatei (heute überall `inherit`). **Ausdrücklich nicht empfohlen:** Haiku für
+   den Scanner — er entscheidet mit, welche Quelle weiterverfolgt wird, und ist derselbe Agententyp,
+   der im Testlauf bei unlesbaren PDFs aus dem Modellgedächtnis „gescannt" hat.
+4. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
    lassen oder in Klartext übersetzen („prüft gerade deine Quellen…").
-4. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
-5. ~~**Optional, noch nicht angefasst:** Schriftgrößen-Skala vereinheitlichen~~ — **erledigt
+5. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
+6. ~~**Optional, noch nicht angefasst:** Schriftgrößen-Skala vereinheitlichen~~ — **erledigt
    (2026-07-21).** Es waren tatsächlich 18 verschiedene Größen in 68 Deklarationen (0.7rem–1.4rem),
    nicht ~10. Jetzt sechs Stufen als Tokens in `:root` (`--fs-xs` … `--fs-xxl`), bei 16px Wurzel alle
    ganzzahlig in Pixeln: 12/13/14/16/18/22. **Regel für neuen Code:** `font-size` immer über diese
    Tokens, nie als roher rem-Wert.
-6. ~~Aus dem laufenden realen Testlauf (2026-07-20), noch offen — Nutzer bewusst auf „später"
+7. ~~Aus dem laufenden realen Testlauf (2026-07-20), noch offen — Nutzer bewusst auf „später"
    verschoben~~ — **erledigt, siehe Abschnitt 2, „Update (2026-07-20, die 8 zurückgestellten
    Testlauf-Befunde behoben)".** Die Detailbeschreibungen der einzelnen 8 Befunde (Leitfaden-Upload,
    fehlendes Klick-Feedback, fehlender Lauf-Indikator, fehlende Dokumenten-Ansicht, Endscreen-Flash,
@@ -441,7 +506,7 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
    der Git-Historie dieser Datei, falls die Herleitung nochmal gebraucht wird. Offen bleibt aus dieser
    Liste nur: der Endscreen-Flash-Fix ist per Regressionstest abgesichert, aber noch nicht live im
    echten Browser nachgestellt (s. Abschnitt 2).
-7. ~~Aus dem laufenden realen Testlauf (2026-07-20, zweite Sitzung), noch offen — Nutzer bewusst auf
+8. ~~Aus dem laufenden realen Testlauf (2026-07-20, zweite Sitzung), noch offen — Nutzer bewusst auf
    „später" verschoben~~ — **6 von 7 Punkten erledigt, siehe Abschnitt 2, „Update (2026-07-20, dritte
    Sitzung — die 7 zurückgestellten Punkte aus Abschnitt 6 + Rechercheplaner-Anbindung)".** Lauf-
    Status im Hauptwidget, Live-Verlauf-Rendering, Live-Verlauf-Persistenz, Markdown im Ansehen-
@@ -450,7 +515,7 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
    Quellen-Thema war im Cockpit kaum sichtbar; `rechercheplaner` hatte weder Skill noch GUI-Aktion).
    Nur die Gliederungstiefe-Design-Frage blieb bewusst offen (Nutzer: „diesmal auslassen") — siehe
    Punkt 8.
-8. **Gliederungstiefe (1.1, 1.1.1) ist im System nirgends als eigenes Konzept modelliert** —
+9. **Gliederungstiefe (1.1, 1.1.1) ist im System nirgends als eigenes Konzept modelliert** —
      recherchiert, siehe Begruendung unten. `gliederung.md`s "Kapitelstruktur"-Tabelle kennt nur eine
      flache `Nr.` (1, 2, …, n), ebenso `chapters/NN-titel.md` und der `claim_id`-Präfix `KNN` im
      Claim-Evidence-Plan (`argumentation`-Agent). Alles unterhalb eines Kapitels (Unterkapitel wie
@@ -494,7 +559,8 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 - `status.md` + `status.json`-Idee: separater zweiter Branch — **noch nicht umgesetzt** (die GUI liest
   `status.md` tolerant und gleicht am Dateisystem ab; ein `status.json` wurde bewusst nicht gebaut).
 - **TOR 3 strukturiert aufschlüsseln: ja** (umgesetzt).
-- **Register-Korrektur: Kombi** aus Chat (primär) + strukturierter Bedienung (Netz) — offen.
+- **Register-Korrektur: Kombi** aus Chat (primär) + strukturierter Bedienung (Netz) — **für Quellen
+  umgesetzt (2026-07-21)**; für Claims bewusst offen gelassen (Anker-Problem, siehe Abschnitt 6).
 - **Arbeit ist reiner Fließtext** — Abbildungen/Anhang unkritisch.
 - **Echten `/kapitel`-Lauf verifizieren: ja** — offen.
 - Live-Ansicht-Ebene: **nach eigenem Ansehen entscheiden** — offen.

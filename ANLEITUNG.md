@@ -112,6 +112,13 @@ Hier kannst du Fehler korrigieren (z. B. einen falsch erkannten Autor) oder eine
 bevor sie weiterverwendet wird. Schau kurz drüber; die Maschine liest die PDFs selbstständig und kann
 sich verlesen.
 
+**Und wenn das Gespräch nicht greift?** Im Cockpit hat jede Quelle einen kleinen **Korrigieren**-Knopf.
+Damit änderst du die Angaben direkt — ohne einen Lauf zu starten. Setzt du eine Quelle dabei auf
+„zitierfähig" oder „verworfen", verlangt das Formular eine **kurze Begründung**; sie landet in der
+Quelle und in den festgehaltenen Entscheidungen deiner Arbeit. Den **Zitierschlüssel** kannst du nur
+so lange ändern, wie noch nichts darauf verweist — sonst würden bestehende Belege ins Leere laufen,
+und das System sagt dir, wo der Schlüssel überall hängt.
+
 Danach tippst du `/pruefe-quellen`: Das prüft die gesichteten Quellen auf wissenschaftliche Eignung
 und markiert sie — **nach deiner Bestätigung** — als „zitierfähig". Erst zitierfähige Quellen dürfen
 im Text verwendet werden.
@@ -180,6 +187,16 @@ Du musst dir das nicht merken. Frag im Zweifel einfach: „Welcher Befehl macht 
   Fehlerliste. Wichtig und ehrlich: Diese Maschine prüft, dass die *vorhandenen* Angaben sauber sind —
   ob wirklich **jede** belegpflichtige Aussage eine Quelle hat, prüfen der „Zitate-Korrektor"
   (`zitations-pruefer`) und **du**. Verlass dich nicht allein auf den automatischen Schritt.
+- **Seitenzahlen werden nachgeschlagen, nicht geglaubt.** Bei wörtlichen Zitaten sucht das System die
+  Stelle in der PDF. Steht sie auf einer **anderen** Seite als angegeben, wird das Dokument nicht
+  gebaut und die richtige Seite genannt. Wird das Zitat **nirgends** gefunden, gibt es nur einen
+  Hinweis und der Bau läuft weiter — Trennstriche am Zeilenende und verschmolzene Buchstaben machen
+  richtige Zitate oft unauffindbar. Der Hinweis sagt aber auch die andere Möglichkeit: dass das Zitat
+  so nicht in der Quelle steht. **Dann schau selbst nach.**
+- **Tauschst du eine PDF aus, merkt das System es.** Legst du z. B. eine neuere Auflage unter
+  demselben Dateinamen ab, wird das erkannt und laut gemeldet — denn Seitenzahlen gelten immer für
+  die Ausgabe, die tatsächlich vorlag. Die bereits gesammelten Belege aus dieser Quelle musst du
+  danach prüfen.
 
 ---
 

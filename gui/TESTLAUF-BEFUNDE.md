@@ -21,8 +21,9 @@
   TOR 1 → TOR 2 → 16 echte OA-Quellen (scan/prüfe → CITABLE) → **TOR 3 durch die GUI freigegeben** →
   Kapitel 2 **geschrieben und geprüft** (alle Reviews OK). **TOR 4 wurde nicht erreicht** — der
   headless Lauf geriet in eine Endlosschleife und wurde sauber abgebrochen (siehe Befund B-1).
-- Der Thesis-Test liegt auf Branch `test/thesis-xai-lauf` (enthält den vollen Release-Stand + die
-  Projekt-Artefakte).
+- Der Thesis-Test liegt im **Tag `archiv/thesis-xai-lauf`** (enthält den vollen Release-Stand + die
+  Projekt-Artefakte). *Ursprünglich der Branch `test/thesis-xai-lauf`; am 2026-07-21 nach
+  `gui-cockpit` gemergt und als Tag archiviert, siehe Abschnitt 6.*
 
 ---
 
