@@ -95,9 +95,17 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* --- Kopf-Bereich (verbindung + kopf gemeinsam sticky, s. index.html-Kommentar) --- */
+/* Sticky: der Lauf-Indikator (s. .lauf-anzeige) muss durchgaengig sichtbar bleiben, auch wenn die
+   linke Spalte (viele Kapitel) die Seite laenger als den Bildschirm macht. Beide Kinder stapeln sich
+   im normalen Fluss (verbindung ueber kopf) und stecken zusammen als EIN Block -- kein z-index-
+   Wettlauf zwischen zwei unabhaengigen sticky-Elementen mehr. */
+.kopf-bereich {
+  position: sticky; top: 0; z-index: 50;
+}
+
 /* --- Verbindungsbanner --- */
 .verbindung {
-  position: sticky; top: 0; z-index: 50;
   padding: 0.6rem 1rem; text-align: center; font-weight: 600;
   background: var(--fehler-bg); color: var(--fehler);
   border-bottom: 1px solid var(--fehler);
@@ -112,7 +120,33 @@ body {
 .kopf h1 { margin: 0; font-size: 1.15rem; font-weight: 650; }
 .kopf-phase { margin: 0.15rem 0 0; color: var(--text-leise); font-size: 0.85rem; }
 .kopf-rechts { display: flex; align-items: center; gap: 0.75rem; }
-.kosten { color: var(--text-leise); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.kosten-wrap { position: relative; }
+.kosten {
+  color: var(--text-leise); font-size: 0.8rem; font-variant-numeric: tabular-nums;
+  background: none; border: none; cursor: pointer; padding: 0.2rem 0.4rem; border-radius: 6px;
+  font-family: var(--font);
+}
+.kosten:hover { background: var(--flaeche-2); color: var(--text); }
+.kosten-popover {
+  position: absolute; right: 0; top: 100%; margin-top: 0.4rem; z-index: 60;
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 10px;
+  box-shadow: var(--schatten); padding: 0.6rem 0.8rem; min-width: 13rem;
+  display: flex; flex-direction: column; gap: 0.35rem;
+}
+.kosten-zeile { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.82rem; color: var(--text-leise); }
+.kosten-zeile strong { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 650; }
+/* Durchgaengiger "laeuft gerade"-Hinweis -- vorher stand der einzige Hinweis nur im Fliesstext der
+   Naechster-Schritt-Karte, leicht zu uebersehen (Testlauf-Befund). Erscheint sofort optimistisch
+   beim Klick (aktion()), noch bevor die WS-Bestaetigung eintrifft. */
+.lauf-anzeige {
+  display: flex; align-items: center; gap: 0.4rem;
+  font-size: 0.8rem; font-weight: 600; color: var(--akzent);
+  background: var(--tor-bg); padding: 0.3rem 0.7rem; border-radius: 999px;
+}
+.lauf-anzeige .puls {
+  width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--akzent);
+  animation: puls 1.2s ease-in-out infinite;
+}
 .icon-knopf {
   background: var(--flaeche-2); border: 1px solid var(--rand); color: var(--text);
   border-radius: 8px; width: 2.1rem; height: 2.1rem; cursor: pointer; font-size: 1rem;
@@ -126,9 +160,23 @@ body {
   display: flex; gap: 0.6rem; align-items: flex-start;
 }
 .abgleich-zeile .marke { font-weight: 700; flex-shrink: 0; }
+.abgleich-zeile { flex-wrap: wrap; }
+.abgleich-knoepfe { display: flex; gap: 0.4rem; flex-shrink: 0; margin-left: auto; }
+/* Antwortformular fuer "Klären" -- volle Zeilenbreite unter Text/Knoepfen, damit es nicht gequetscht
+   in derselben schmalen Flex-Zeile hocken muss. */
+.klaerung-form { flex-basis: 100%; margin-top: 0.5rem; }
+.klaerung-eingabe {
+  width: 100%; box-sizing: border-box; border: 1px solid var(--rand); border-radius: 8px;
+  padding: 0.5rem 0.6rem; font-family: var(--font); font-size: 0.88rem;
+  background: var(--flaeche); color: var(--text); resize: vertical;
+}
+.klaerung-knoepfe { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 .abgleich-zeile.fehler { background: var(--fehler-bg); color: var(--fehler); }
 .abgleich-zeile.warnung { background: var(--warnung-bg); color: var(--warnung); }
 .abgleich-zeile.hinweis, .abgleich-zeile.lesefehler { background: var(--flaeche-2); color: var(--text-leise); }
+/* Offene Rueckfrage aus einem generierten Dokument (z.B. vorgaben.md) -- eigene Farbe (wie die
+   Tor-Box), damit eine menschliche Entscheidung optisch nicht wie eine blosse Diskrepanz wirkt. */
+.abgleich-zeile.entscheidung { background: var(--tor-bg); color: var(--tor); }
 
 /* --- Spalten --- */
 .spalten {
@@ -149,6 +197,7 @@ body {
 .naechster-schritt { border-left: 4px solid var(--akzent); }
 .naechster-schritt h2 { color: var(--text-leise); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
 #naechster-schritt-text { margin: 0 0 0.85rem; font-size: 1.02rem; font-weight: 500; }
+#naechster-schritt-knopf { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 
 /* --- Tore-Liste --- */
 .tore { list-style: none; margin: 0; padding: 0; counter-reset: tor; }
@@ -167,26 +216,43 @@ body {
 .tore .tor-text { flex: 1; font-size: 0.9rem; }
 .tore .tor-datum { color: var(--text-leise); font-size: 0.78rem; }
 
-/* --- Checkliste --- */
+/* --- Checkliste ---
+   Zwei feste Spalten statt einer Reihe lose nebeneinandergesetzter, individuell breiter Elemente:
+   links Haken + Label/Hinweis (flexibel), rechts eine Aktions-Spalte MIT FESTER BREITE, in der
+   Upload-Feld und Aktions-Knopf gleich breit untereinanderstehen. Ohne die feste Breite war jeder
+   Knopf genau so breit wie sein eigener Text ("+ Leitfaden" vs. "Einlesen" vs. "+ Eigener Text" …)
+   und die Knopf-Spalte wirkte zerklueftet statt wie eine Spalte. */
 .checkliste { list-style: none; margin: 0; padding: 0; }
 .checkliste li {
-  display: flex; align-items: center; gap: 0.6rem;
-  padding: 0.4rem 0; font-size: 0.9rem;
+  display: flex; align-items: flex-start; gap: 0.6rem; flex-wrap: wrap; row-gap: 0.5rem;
+  padding: 0.5rem 0; font-size: 0.9rem;
 }
-.checkliste .haken { flex-shrink: 0; width: 1.2rem; text-align: center; }
+.checkliste .haken { flex-shrink: 0; width: 1.2rem; text-align: center; padding-top: 0.15rem; }
 .checkliste li.erledigt { color: var(--text-leise); }
 .checkliste li.erledigt .haken { color: var(--gut); }
 .checkliste li.offen .haken { color: var(--text-leise); }
-.checkliste .tat {
-  margin-left: auto; font-size: 0.78rem; padding: 0.2rem 0.55rem;
+.checkliste-info { flex: 1 1 9rem; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; padding-top: 0.1rem; }
+.checkliste-info .kapitel-meta { font-size: 0.78rem; }
+/* Feste Spalte: Upload-Feld und Aktions-Knopf sind IMMER gleich breit, egal wie lang ihr eigener
+   Text ist, und fallen bei Platzmangel als Gruppe in die naechste Zeile (nicht einzeln quetschen). */
+.checkliste-aktionen { display: flex; flex-direction: column; gap: 0.4rem; margin-left: auto; flex-shrink: 0; width: 9rem; }
+/* .tat ist die kleine Aktions-Knopf-Optik (auch ausserhalb der Checkliste genutzt, z.B. im
+   Abgleich-Banner "Jetzt sichten") — bewusst NICHT auf .checkliste beschraenkt, sonst bleibt so ein
+   Knopf ein unformatierter Browser-Standardknopf und ignoriert insbesondere das dunkle Theme. */
+.tat {
+  font-size: 0.78rem; padding: 0.35rem 0.6rem; white-space: nowrap; text-align: center;
   background: var(--akzent); color: var(--akzent-text); border: none;
   border-radius: 6px; cursor: pointer;
 }
+.checkliste .tat { width: 100%; box-sizing: border-box; }
 
 /* --- Kapitel-Liste --- */
 .kapitel-liste { display: flex; flex-direction: column; gap: 0.5rem; }
+/* flex-wrap + eine eigene .kapitel-aktionen-Gruppe: Titel/Meta bekommen Vorrang auf eigener
+   Breite, Punkte+Knoepfe fallen bei Platzmangel gemeinsam in die naechste Zeile statt sich
+   gegenseitig auf 1-2 Zeichen zusammenzuquetschen (identisches Muster zu .checkliste oben). */
 .kapitel-zeile {
-  display: flex; align-items: center; gap: 0.6rem;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem 0.6rem;
   padding: 0.55rem 0.65rem; background: var(--flaeche-2);
   border-radius: 8px; font-size: 0.88rem;
 }
@@ -195,20 +261,60 @@ body {
   display: grid; place-items: center; font-weight: 700;
   background: var(--flaeche); border: 1px solid var(--rand);
 }
-.kapitel-info { flex: 1; min-width: 0; }
+.kapitel-info { flex: 1 1 9rem; min-width: 0; }
 .kapitel-titel { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kapitel-meta { color: var(--text-leise); font-size: 0.75rem; }
+/* Punkte + Aktions-Knoepfe als EINE Gruppe, die gemeinsam umbricht statt einzeln zu quetschen. */
+.kapitel-aktionen { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; flex-shrink: 0; }
 .kapitel-punkte { display: flex; gap: 0.2rem; }
 .punkt { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--rand); }
 .punkt.an { background: var(--gut); }
+/* Ein BLOCKED-Pruefbericht darf nie wie ein bestandener aussehen (Befund 4, Frontend-Review). */
+.punkt.blockiert { background: var(--fehler); }
+/* --- Unterkapitel (aus den ##/###-Ueberschriften der Kapiteldatei gelesen, reine Anzeige) --- */
+/* Einklapp-Dreieck an der Kapitelzeile: schlicht, randlos. Die leere Variante haelt nur die Breite,
+   damit die Kapitelnummern buendig untereinander bleiben, wenn eine Zeile keine Unterkapitel hat. */
+.kapitel-einklapp {
+  width: 1rem; flex-shrink: 0; cursor: pointer; user-select: none;
+  color: var(--text-leise); font-size: 0.8rem; text-align: center; line-height: 1.6rem;
+}
+.kapitel-einklapp.leer { cursor: default; }
+.kapitel-einklapp:not(.leer):hover { color: var(--text); }
+/* Unterkapitel-Liste sitzt eingerueckt direkt unter ihrer Kapitelzeile, mit Fuehrungslinie, damit
+   die Zugehoerigkeit sichtbar ist. Weniger Abstand nach oben als die Zeilen untereinander. */
+.kapitel-unterliste {
+  margin: -0.2rem 0 0.1rem 2.35rem; padding-left: 0.6rem;
+  border-left: 2px solid var(--rand);
+  display: flex; flex-direction: column; gap: 0.15rem;
+}
+.unterkapitel-zeile { display: flex; align-items: baseline; gap: 0.4rem; font-size: 0.8rem; }
+.unter-ebene-3 { padding-left: 1.1rem; }
+.unter-ebene-4 { padding-left: 2.2rem; }
+/* Marke: ✓ = hat Text (Variante B), ○ = noch leer. Gruen nur, wenn Text da ist, sonst gedaempft.
+   Bewusst var(--text-leise) statt var(--rand): --rand liegt nahe der Flaechen-Luminanz (~1.3:1) und
+   waere fuer ein bedeutungstragendes ○-Glyph in beiden Themes praktisch unsichtbar. */
+.unterkapitel-marke { flex-shrink: 0; width: 0.9rem; text-align: center; color: var(--text-leise); }
+.unterkapitel-marke.an { color: var(--gut); }
+.unterkapitel-titel {
+  flex: 1 1 auto; min-width: 0; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.unterkapitel-woerter { flex-shrink: 0; color: var(--text-leise); font-variant-numeric: tabular-nums; }
+/* Feste Mindestbreite: "Lesen" und "Ueberarbeiten" nebeneinander wirkten zerklueftet, weil jeder
+   Knopf nur so breit wie sein eigener Text war -- jetzt sind alle Kapitel-Knoepfe gleich breit,
+   unabhaengig davon, ob 1 oder 2 in einer Zeile stehen. */
 .kapitel-knopf {
-  font-size: 0.78rem; padding: 0.25rem 0.6rem; border: 1px solid var(--rand);
+  min-width: 6.5rem; box-sizing: border-box; text-align: center;
+  font-size: 0.78rem; padding: 0.3rem 0.6rem; border: 1px solid var(--rand);
   background: var(--flaeche); color: var(--text); border-radius: 6px; cursor: pointer;
 }
 .kapitel-knopf:hover { background: var(--rand); }
 
 /* --- Bühne (Mitte) --- */
-.buehne-karte { min-height: 60vh; display: flex; flex-direction: column; }
+/* Substanziell genug, um nicht winzig zu wirken, aber im Leerlauf ("Bereit") keine riesige leere
+   Flaeche mehr — 60vh liess bei einem noch nicht gestarteten Lauf ueber die halbe Fensterhoehe leeren
+   weissen/dunklen Raum stehen. Waechst mit echtem Inhalt (Live-Verlauf, Tor-Box) ganz normal weiter. */
+.buehne-karte { min-height: 16rem; display: flex; flex-direction: column; }
 .buehne-kopf { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
 #buehne-titel { margin: 0; font-size: 1.05rem; }
 .buehne-status { font-size: 0.82rem; color: var(--text-leise); display: flex; align-items: center; gap: 0.4rem; }
@@ -224,6 +330,7 @@ body {
 .verlauf { flex: 1; overflow-y: auto; max-height: 55vh; display: flex; flex-direction: column; gap: 0.5rem; padding-right: 0.3rem; }
 .v-zeile { font-size: 0.88rem; padding: 0.4rem 0.6rem; border-radius: 7px; }
 .v-text { background: var(--flaeche-2); white-space: pre-wrap; }
+.v-text.v-eigene { background: var(--tor-bg); color: var(--tor); font-weight: 550; }
 .v-fortschritt { color: var(--text-leise); font-size: 0.82rem; display: flex; gap: 0.5rem; }
 .v-fortschritt .agent { color: var(--akzent); font-weight: 600; }
 .v-werkzeug { color: var(--text-leise); font-size: 0.8rem; font-family: var(--mono); }
@@ -320,6 +427,8 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
   border-radius: 6px; cursor: pointer; font-weight: 600;
 }
 .quellen-ampel { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap; }
+.quellen-aktionen { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 0.75rem; }
+.quellen-aktionen:empty { display: none; margin: 0; }
 .ampel-wert {
   font-size: 0.78rem; padding: 0.25rem 0.6rem; border-radius: 6px;
   background: var(--flaeche-2); color: var(--text-leise);
@@ -372,9 +481,45 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
   margin: 0; padding: 1.2rem; overflow: auto; font-family: var(--mono);
   font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
 }
+/* Markdown-Dateien (.md) werden gerendert statt als Rohtext gezeigt (Testlauf-Befund: schwer
+   lesbar bei vorgaben.md/forschungsfrage.md/gliederung.md mit viel Formatierung) -- dieselbe
+   Typografie wie die Kapitel-Leseansicht (.lese-inhalt), daher hier die Mono-/Pre-Vorgaben aufheben. */
+.datei-inhalt.lese-inhalt {
+  white-space: normal; font-family: var(--font); font-size: 1rem; word-break: normal;
+  /* Diese Ansicht ist keine Lese-Prosa wie die Kapitel-Leseansicht (die .lese-inhalt sonst auf 72ch
+     Zeilenlaenge begrenzt) -- Vorgaben/Sucheaufträge & Co. sind Referenz-/Tabellendokumente und
+     sollen die volle, jetzt breitere Overlay-Breite nutzen (Nutzer-Befund: Tabellen brauchten Platz). */
+  max-width: none;
+}
+
+/* --- CSL-Stil suchen --- */
+.csl-treffer { list-style: none; margin: 0.75rem 1.2rem 1rem; padding: 0; max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.3rem; }
+.csl-treffer-knopf {
+  width: 100%; text-align: left; background: var(--flaeche-2); border: 1px solid var(--rand);
+  color: var(--text); border-radius: 6px; padding: 0.45rem 0.6rem; font-size: 0.85rem; cursor: pointer;
+}
+.csl-treffer-knopf:hover { background: var(--rand); }
+.csl-leer { color: var(--text-leise); font-size: 0.85rem; padding: 0.4rem 0; }
+
+/* --- Quellen-Vorschläge (OpenAlex) --- */
+.vorschlaege-oeffnen-knopf { width: 100%; box-sizing: border-box; }
+.vorschlaege-treffer {
+  list-style: none; margin: 0.75rem 1.2rem 1rem; padding: 0; max-height: 55vh; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 0.6rem;
+}
+.vorschlaege-zeile { background: var(--flaeche-2); border-radius: 8px; padding: 0.65rem 0.8rem; }
+.vorschlaege-titel { font-weight: 600; font-size: 0.92rem; margin-bottom: 0.15rem; }
+.vorschlaege-meta { color: var(--text-leise); font-size: 0.8rem; margin-bottom: 0.35rem; }
+.vorschlaege-abstract { font-size: 0.85rem; line-height: 1.5; margin-bottom: 0.5rem; }
+.vorschlaege-links { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.vorschlaege-links a.tat { text-decoration: none; display: inline-block; }
+.vorschlaege-leer { color: var(--text-leise); font-size: 0.85rem; padding: 0.4rem 0; }
 
 /* --- Kapitel-Leseansicht --- */
-.overlay-box.gross { max-width: 900px; }
+/* Nutzer-Befund: registerartige Dokumente (suchauftraege.md, breite Tabellen) brauchten mehr Platz
+   als die urspruengliche 900px -- der Kapitel-Leseansicht (Fliesstext, an .lese-inhalt max-width:
+   72ch gebunden, s.u.) schadet die groessere Breite nicht, die bleibt unabhaengig davon lesbar-schmal. */
+.overlay-box.gross { max-width: min(1200px, 92vw); }
 .lese-kopf-rechts { display: flex; align-items: center; gap: 1rem; }
 .lese-schalter { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text-leise); cursor: pointer; }
 .lese-inhalt {
@@ -391,6 +536,17 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
   margin: 0 0 0.9rem; padding: 0.4rem 0.9rem; border-left: 3px solid var(--rand);
   color: var(--text-leise);
 }
+/* Registerartige Dokumente (suchauftraege.md, quellen-landkarte.md) sind Tabellen -- oft breiter als
+   die Lesespalte (max-width: 72ch). display:block + overflow-x:auto macht die TABELLE selbst
+   scrollbar, ohne die Seite zu sprengen oder eine zusaetzliche Wrapper-Div zu brauchen. */
+.lese-inhalt table {
+  display: block; overflow-x: auto; max-width: 100%; margin: 0 0 1rem;
+  border-collapse: collapse; font-size: 0.88rem;
+}
+.lese-inhalt th, .lese-inhalt td {
+  border: 1px solid var(--rand); padding: 0.45rem 0.6rem; text-align: left; vertical-align: top;
+}
+.lese-inhalt th { background: var(--flaeche-2); font-weight: 650; white-space: nowrap; }
 /* Beleg-Marke (aus dem Claim-Anker): sichtbares Vertrauenssignal statt unsichtbarem Kommentar */
 .beleg {
   font-size: 0.72rem; padding: 0.05rem 0.4rem; border-radius: 5px; margin-left: 0.15rem;

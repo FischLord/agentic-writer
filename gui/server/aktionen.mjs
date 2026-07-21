@@ -51,6 +51,22 @@ export async function starteGliederung() {
 
 // ---------------------------------------------------------------- Quellen
 
+export async function starteRechercheplan() {
+  const run = await runs.erstelleRun({ art: 'rechercheplan', titel: 'Sucheaufträge erstellen' })
+  const prompt =
+    'Starte den rechercheplaner-Subagenten auf Basis der freigegebenen Forschungsfrage (und der ' +
+    'Gliederung/vorgaben.md, falls schon vorhanden). Trage sein Ergebnis in ' +
+    'projekt/research/suchauftraege.md ein: hoechstens 6-8 priorisierte, gebuendelte Suchauftrags-' +
+    'Zeilen (Suchstrings, passende Datenbanken/Plattformen wie Google Scholar oder Fachdatenbanken, ' +
+    'Ein-/Ausschlusskriterien) im vorgesehenen Tabellenformat -- keine Zeile pro Unterfrage, sondern ' +
+    'verwandte Aspekte gebuendelt, damit der Mensch die Liste auf einen Blick ueberblicken kann. ' +
+    'Zusaetzlich einen kurzen Abschnitt "## Empfohlener Quellenumfang" mit einer geschaetzten ' +
+    'Gesamtzahl (Spanne) an Quellen fuer die ganze Arbeit, aus dem Umfangsbudget begruendet. Schreibe ' +
+    'nur diese Datei, sonst nichts. Das ist kein Tor -- keine Freigabe noetig, nur eine ' +
+    'Arbeitsgrundlage fuer die manuelle Suche des Menschen.'
+  return starte(run, prompt)
+}
+
 export async function starteScanQuellen() {
   const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen sichten' })
   return starte(run, '/scan-quellen')
@@ -72,6 +88,23 @@ function einfacherLauf(art, titel, prompt) {
 }
 
 export const starteVorgaben = einfacherLauf('vorgaben', 'Hochschul-Vorgaben einlesen', '/vorgaben')
+
+/**
+ * Beantwortet eine einzelne offene Rueckfrage aus vorgaben.md (s. findeOffenePunkte in projekt.mjs).
+ * vorgaben hat kein Tor und keinen Chat-Ausweg fuer beendete Laeufe -- ohne diese Aktion gab es keinen
+ * Weg, eine "OFFEN"-Markierung aus dem Cockpit heraus tatsaechlich zu klaeren (Nutzer-Befund: "sehr
+ * viele Entscheidung-noetig-Fenster, keine Ahnung wo ich was entscheiden kann").
+ */
+export async function starteVorgabenKlaerung(frage, antwort) {
+  const run = await runs.erstelleRun({ art: 'vorgaben', titel: 'Vorgaben-Frage klären' })
+  const prompt =
+    `Der Mensch beantwortet eine offene Rueckfrage aus vorgaben.md.\n\n` +
+    `Offene Frage/Zeile: ${frage}\n\nAntwort des Menschen: ${antwort}\n\n` +
+    `Aktualisiere NUR die davon betroffene(n) Zeile(n)/den betroffenen Abschnitt in vorgaben.md ` +
+    `entsprechend dieser Antwort (ersetze die OFFEN-Markierung durch die getroffene Entscheidung). ` +
+    `Lass alles andere in der Datei unveraendert. Schreibe nur vorgaben.md, sonst nichts.`
+  return starte(run, prompt)
+}
 export const starteStilprofil = einfacherLauf('stilprofil', 'Stilprofil erstellen', '/stilprofil')
 export const startePreview = einfacherLauf('preview', 'Vorschau-Dokument erzeugen', '/preview')
 export const starteBuildFinal = einfacherLauf('build-final', 'Endfassung bauen', '/build-final')

@@ -19,3 +19,6 @@ Thumbs.db
 # Editor
 .vscode/
 .idea/
+
+# Browser-Automatisierung (Playwright-Konsolenlogs u.ae. Testartefakte)
+.playwright-mcp/

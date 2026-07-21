@@ -4,7 +4,8 @@
  * sichtbar — ohne je ins Dateisystem zu muessen.
  */
 
-import { rendereKapitel } from './render-markdown.mjs'
+import { rendereKapitel, escapeHtml, inline, entferneGedankenstriche } from './render-markdown.mjs'
+import { aggregiereHistorie } from './token-historie.mjs'
 
 const $ = (id) => document.getElementById(id)
 const el = (tag, cls, text) => {
@@ -15,8 +16,23 @@ const el = (tag, cls, text) => {
 }
 
 let zustand = null // { projekt, runs }
-let aktiverRun = null // Lauf, der laeuft oder an einem Tor wartet
+let aktiverRun = null // Lauf, der laeuft oder an einem Tor wartet (autoritativ, aus 'zustand'-Broadcast)
+// Welche Kapitel haben ihre Unterkapitel-Liste eingeklappt. Modul-Ebene, damit die Wahl den
+// haeufigen Neu-Render bei jedem 'zustand'-Broadcast ueberlebt (sonst klappte die Liste bei jedem
+// WS-Update wieder auf). Key = Kapitelnummer.
+const eingeklappteKapitel = new Set()
+// Optimistischer Platzhalter zwischen erfolgreichem Start-POST und dem naechsten autoritativen Signal:
+// der Server broadcastet 'zustand' NUR bei 'ende'/'tor'/'lauf_ende'/'abgebrochen' -- bei einem langen
+// Lauf (z. B. /kapitel mit mehreren Subagenten) faende ohne dies ueber Minuten kein Update statt und
+// die Kopfzeilen-Anzeige waere die ganze Laufzeit ueber unsichtbar (Testlauf-Befund).
+let lokalerLauf = null // { id, titel } oder null
 let sitzungTokens = { input: 0, output: 0 }
+// Nur zwischen "Chat-Nachricht gesendet" und dem ersten echten Fortschritts-/Text-Ereignis true --
+// die Buehne zeigte in diesem Fenster bisher nur das generische "arbeitet ..." ohne jeden Bezug zur
+// gerade gesendeten Nachricht. Der Nutzer hielt das faelschlich fuer einen Bug ("Fenster schliesst
+// sich, ich komme nicht weiter"), weil die Tor-Box beim Zurueckfallen auf LAEUFT bewusst verschwindet
+// und im Hauptwidget nichts an die Nachricht erinnerte (Testlauf-Befund, zweite Sitzung).
+let chatGeradeGesendet = false
 
 // ---------------------------------------------------------------- WebSocket
 
@@ -31,6 +47,11 @@ let ws = null
 // Live-Broadcast idempotent, unabhaengig von der Reihenfolge, in der sie eintreffen.
 let letzteSeq = -1
 let letzteSeqRunId = null
+// Nur direkt nach einem (Re-)Connect true, bis das erste Live-Signal (lauf-Ereignis oder
+// verlauf-historie) dieser Verbindung eintraf. Unterscheidet "wir haben den vorigen Lauf luecken-
+// los live verfolgt" von "wir sind gerade erst (wieder) verbunden und wissen es nicht" -- siehe
+// die Cleanup-Regel im 'zustand'-Handler unten.
+let frischNachVerbindungsaufbau = true
 function verbinde() {
   ws = new WebSocket(`ws://${location.host}/ws`)
   ws.onopen = () => {
@@ -40,6 +61,7 @@ function verbinde() {
     // wuerde ein neuer Lauf mit seq ab 1 gegen einen alten Hochwasserstand geprueft und verworfen.
     letzteSeq = -1
     letzteSeqRunId = null
+    frischNachVerbindungsaufbau = true
   }
   ws.onclose = () => {
     $('verbindung').hidden = false
@@ -58,13 +80,28 @@ function verbinde() {
         const nochAktiv = zustand.runs.some(
           (r) => r.id === vorherigerRunId && (r.zustand === 'LAEUFT' || r.zustand === 'WARTET_AUF_TOR'),
         )
-        if (!nochAktiv) {
+        // NUR raeumen, wenn wir seit dem letzten (Re-)Connect noch KEIN Live-Signal fuer den vorigen
+        // Lauf gesehen haben (frischNachVerbindungsaufbau) -- sonst kam sein Ende gerade eben live
+        // ueber den 'lauf'-Kanal an (inkl. der fertigen "Schritt fertig"-Zeile), und dieser
+        // zustand-Broadcast ist nur die Bestaetigung, keine Luecke. Ohne diese Unterscheidung blitzt
+        // ein normal (durchgehend verbunden) beendeter Lauf nur kurz auf und wird sofort wieder
+        // geleert, sobald der Server nach jedem Laufende ohnehin einen 'zustand'-Broadcast schickt
+        // (Testlauf-Befund: "Endscreen blitzt nur kurz auf").
+        if (!nochAktiv && frischNachVerbindungsaufbau) {
           verlaufPuffer.length = 0
+          verlaufPufferRunId = null
           $('verlauf').innerHTML = ''
           renderBuehne()
         }
       }
+      // Eine 'zustand'-Momentaufnahme ist immer autoritativ: der lokale Optimismus (Klick schon
+      // gesendet, WS-Bestaetigung/Terminal-Ereignis aber noch nicht angekommen) hat damit ausgedient.
+      lokalerLauf = null
+      renderLaufAnzeige()
     } else if (m.kanal === 'lauf') {
+      // Ein Live-Ereignis traf ein -- ab jetzt gilt der aktuell verfolgte Lauf als luecken- los
+      // beobachtet, bis zum naechsten (Re-)Connect (s. frischNachVerbindungsaufbau oben).
+      frischNachVerbindungsaufbau = false
       // Gehoert das Ereignis zu einer ANDEREN runId als der zuletzt verfolgten, ist der
       // Hochwasserstand letzteSeq der eines fremden (vermutlich vorigen) Laufs -- zuruecksetzen,
       // bevor die Dedup-Pruefung greift. seq faengt pro Lauf wieder bei 1 an.
@@ -86,9 +123,11 @@ function verbinde() {
       // dedupliziert werden. Auch hier gilt: gehoert die Historie zu einer anderen runId als
       // zuvor verfolgt, zaehlt nur ihr eigener Hochwasserstand -- letzteSeqRunId entsprechend setzen.
       verlaufPuffer.length = 0
+      verlaufPufferRunId = m.runId != null ? m.runId : null
       $('verlauf').innerHTML = ''
       letzteSeq = -1
       letzteSeqRunId = m.runId != null ? m.runId : null
+      frischNachVerbindungsaufbau = false
       for (const ev of m.ereignisse) {
         if (typeof ev.seq === 'number' && ev.seq > letzteSeq) letzteSeq = ev.seq
         verarbeiteLaufEreignis({ ...ev, kanal: 'lauf', runId: m.runId })
@@ -120,11 +159,38 @@ function renderAlles() {
   renderAbgleich(p.abgleich)
   renderNaechsterSchritt(p)
   renderTore(p.status.tore)
-  renderSetup(p.setup, p.status)
+  renderSetup(p.setup, p.status, p.cslEmpfehlung)
   renderKapitel(p)
   renderQuellen(p.quellen)
-  renderDokumente(p.builds)
+  renderQuellenAktionen(p)
+  renderDokumente(p)
   renderBuehne()
+  renderLaufAnzeige()
+}
+
+/**
+ * Durchgaengig sichtbarer "laeuft gerade"-Hinweis im Kopf (sticky) -- der bisherige einzige Hinweis
+ * stand nur im Fliesstext der Naechster-Schritt-Karte und war leicht zu uebersehen (Testlauf-
+ * Befund). Zeigt auch optimistisch "wird gestartet", solange ein Klick auf einen Aktions-Knopf noch
+ * auf die Server-/WS-Bestaetigung wartet (behebt zugleich das fehlende Sofort-Feedback beim Klick).
+ */
+function renderLaufAnzeige() {
+  const box = $('lauf-anzeige')
+  const text = $('lauf-anzeige-text')
+  if (aktiverRun) {
+    box.hidden = false
+    text.textContent = aktiverRun.zustand === 'WARTET_AUF_TOR'
+      ? `wartet: „${aktiverRun.titel}"`
+      : `läuft: „${aktiverRun.titel}"`
+  } else if (lokalerLauf) {
+    box.hidden = false
+    text.textContent = `läuft: „${lokalerLauf.titel}"`
+  } else if (aktionLaeuft) {
+    box.hidden = false
+    text.textContent = 'wird gestartet …'
+  } else {
+    box.hidden = true
+  }
 }
 
 function renderKopf(p) {
@@ -146,7 +212,7 @@ function renderAbgleich(abgleich) {
     return
   }
   box.hidden = false
-  const marken = { fehler: '⚠ Problem', warnung: '⚠ Achtung', hinweis: 'ℹ Hinweis', lesefehler: 'ℹ Hinweis' }
+  const marken = { fehler: '⚠ Problem', warnung: '⚠ Achtung', hinweis: 'ℹ Hinweis', lesefehler: 'ℹ Hinweis', entscheidung: '● Entscheidung nötig' }
   for (const a of abgleich) {
     const z = el('div', `abgleich-zeile ${a.art}`)
     z.append(el('span', 'marke', marken[a.art] || 'ℹ'))
@@ -156,9 +222,51 @@ function renderAbgleich(abgleich) {
       const btn = el('button', 'tat', 'Jetzt sichten')
       btn.onclick = () => aktion({ was: a.aktion })
       z.append(btn)
+    } else if (a.art === 'entscheidung') {
+      // Offene Rueckfrage aus einem Dokument (z.B. vorgaben.md, s. findeOffenePunkte serverseitig).
+      // "Datei ansehen" allein liess offen, WIE die Frage geklaert wird -- vorgaben hat kein Tor und
+      // keinen Chat-Ausweg fuer beendete Laeufe (Nutzer-Befund: "sehr viele Entscheidung-noetig-
+      // Fenster, keine Ahnung wo ich was entscheiden kann"). "Klären" beantwortet sie direkt hier.
+      const knoepfe = el('div', 'abgleich-knoepfe')
+      const ansehenBtn = el('button', 'tat', 'Datei ansehen')
+      ansehenBtn.onclick = () => zeigeDatei(a.pfad, a.text)
+      knoepfe.append(ansehenBtn)
+      const klaerenBtn = el('button', 'tat', 'Klären')
+      klaerenBtn.onclick = () => oeffneKlaerung(z, a)
+      knoepfe.append(klaerenBtn)
+      z.append(knoepfe)
+    } else if (a.pfad) {
+      const btn = el('button', 'tat', 'Datei ansehen')
+      btn.onclick = () => zeigeDatei(a.pfad, a.text)
+      z.append(btn)
     }
     box.append(z)
   }
+}
+
+/** Klappt ein kleines Antwortformular direkt in der Banner-Zeile auf -- die offene Frage steht
+ * bereits im Zeilentext, ein eigenes Overlay waere hier nur ein zusaetzlicher Umweg. */
+function oeffneKlaerung(zeile, a) {
+  if (zeile.querySelector('.klaerung-form')) return // schon offen
+  const form = el('div', 'klaerung-form')
+  const feld = el('textarea', 'klaerung-eingabe')
+  feld.rows = 2
+  feld.placeholder = 'Deine Antwort/Entscheidung …'
+  form.append(feld)
+  const knoepfe = el('div', 'klaerung-knoepfe')
+  const absenden = el('button', 'knopf knopf-primaer', 'Absenden')
+  absenden.onclick = () => {
+    const antwort = feld.value.trim()
+    if (!antwort) return
+    aktion({ was: 'vorgaben-klaeren', frage: a.text, antwort })
+    form.remove()
+  }
+  const abbrechen = el('button', 'knopf knopf-still', 'Abbrechen')
+  abbrechen.onclick = () => form.remove()
+  knoepfe.append(absenden, abbrechen)
+  form.append(knoepfe)
+  zeile.append(form)
+  feld.focus()
 }
 
 /**
@@ -173,7 +281,7 @@ function renderNaechsterSchritt(p) {
   if (aktiverRun) {
     txt.textContent =
       aktiverRun.zustand === 'WARTET_AUF_TOR'
-        ? `„${aktiverRun.titel}" wartet auf deine Entscheidung — sieh in der Mitte nach.`
+        ? `„${aktiverRun.titel}" wartet auf deine Entscheidung. Sieh in der Mitte nach.`
         : `„${aktiverRun.titel}" läuft gerade. Du kannst live zusehen.`
     return
   }
@@ -182,11 +290,21 @@ function renderNaechsterSchritt(p) {
   const tore = Object.fromEntries(p.status.tore.map((t) => [t.nummer, t.freigegeben]))
   let empf = null
 
-  if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch — dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt' } }
-  else if (!s.stilprofil && !(s.stilreferenzen || []).length) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', upload: { kind: 'stilreferenz', text: 'Eigene Texte hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
-  else if (!s.stilprofil) empf = { text: 'Deine Texte liegen bereit. Jetzt kann ich dein Stilprofil erstellen.', was: 'stilprofil', label: 'Stilprofil erstellen' }
+  // Stilprofil ist laut CLAUDE.md kein Tor und keine Voraussetzung (starteForschungsfrage() haengt
+  // serverseitig nicht davon ab) -- die Empfehlung darf hier also NIE zurueck zu "Stilprofil
+  // erstellen" springen, sobald TOR 1 schon freigegeben ist. Sonst reisst der Skip-Knopf unten
+  // (stilNochOffen) eine bereits genehmigte Forschungsfrage wieder auf, weil dieselbe Empfehlung
+  // "was: 'forschungsfrage'" erneut aktiviert wird (Testlauf-Befund).
+  if (!s.vorgaben) empf = { text: 'Lade zuerst den Leitfaden deiner Hochschule hoch, dann lese ich die Vorgaben daraus ein.', upload: { kind: 'leitfaden', text: 'Leitfaden hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
+  else if (!tore[1] && !s.stilprofil && !(s.stilreferenzen || []).length) empf = { text: 'Hinterlege 2–3 eigene frühere Texte, damit der spätere Text nach dir klingt.', upload: { kind: 'stilreferenz', text: 'Eigene Texte hochladen', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true } }
+  else if (!tore[1] && !s.stilprofil) empf = { text: 'Deine Texte liegen bereit. Jetzt kann ich dein Stilprofil erstellen.', was: 'stilprofil', label: 'Stilprofil erstellen' }
   else if (!tore[1]) empf = { text: 'Als Erstes: deine Forschungsfrage. Erst die Frage, dann die Struktur.', was: 'forschungsfrage', label: 'Forschungsfrage beginnen', overlay: 'thema' }
   else if (!tore[2]) empf = { text: 'Die Frage steht. Jetzt die grobe Gliederung entwerfen.', was: 'gliederung', label: 'Gliederung entwerfen' }
+  // Vor der eigentlichen Suche: Suchstrings und Datenbanken/Plattformen (z.B. Google Scholar)
+  // vorschlagen lassen, statt den Nutzer ohne Anhaltspunkt auf die PDF-Suche zu schicken (Testlauf-
+  // Befund, zweite Sitzung: Recherche-Thema war im Cockpit kaum sichtbar). Nicht blockierend -- wer
+  // schon weiss, wonach er sucht, kann trotzdem direkt rechts hochladen.
+  else if (!p.setup.suchauftraege) empf = { text: 'Lass dir Suchstrings und passende Datenbanken (z. B. Google Scholar) vorschlagen, bevor du selbst suchst.', was: 'rechercheplan', label: 'Sucheaufträge erstellen' }
   else if (p.quellen.anzahlDateien === 0) empf = { text: 'Lade jetzt echte PDFs zu deinem Thema hoch (rechts) und sichte sie.', was: null, label: null }
   else if (p.quellen.verwaisteDateien.length) empf = { text: `${p.quellen.verwaisteDateien.length} neue PDF(s) warten auf die Sichtung.`, was: 'scan-quellen', label: 'Quellen sichten' }
   else if (p.quellen.citable === 0) empf = { text: 'Prüfe die gesichteten Quellen auf Zitierfähigkeit.', was: 'pruefe-quellen', label: 'Quellen prüfen' }
@@ -196,7 +314,11 @@ function renderNaechsterSchritt(p) {
     else empf = { text: 'Alle Kapitel freigegeben. Einleitung und Fazit zuletzt, dann die Endfassung bauen.', was: 'build-final', label: 'Endfassung bauen' }
   }
 
-  txt.textContent = p.status.naechsterSchritt || empf.text
+  // Text und Knopf kommen bewusst BEIDE aus derselben berechneten Empfehlung (empf), nie aus dem
+  // freien status.md-Text: der wird von einem Agenten geschrieben und kann eine ganz andere
+  // Handlung beschreiben als der Knopf darunter tatsaechlich ausloest (Befund 2, Frontend-Review) —
+  // status.md kann hier "luegen" (siehe CLAUDE.md), ohne dass ein Abgleich-Banner das faengt.
+  txt.textContent = empf.text
   if (empf.upload) {
     // Der naechste Schritt ist ein Datei-Upload -> echter Hochlade-Knopf, kein Schein-Klick.
     const lbl = uploadKnopf(empf.upload.text, empf.upload.kind, empf.upload.accept, { multiple: empf.upload.multiple })
@@ -209,6 +331,18 @@ function renderNaechsterSchritt(p) {
       aktion({ was: empf.was, nummer: empf.nummer })
     }
     knopfBox.append(btn)
+  }
+
+  // Stilprofil ist laut CLAUDE.md kein Tor (starteForschungsfrage() haengt serverseitig nicht davon
+  // ab) -- im Cockpit aber faktisch erzwungen, weil dies die einzige Stelle ist, die das
+  // Forschungsfrage-Overlay oeffnet. Ein Ausweg direkt hier, statt den Zwang ganz aufzuheben: wer
+  // (noch) keine eigenen Textproben hat, kommt trotzdem weiter und kann das Stilprofil ueber die
+  // Einrichtung-Karte jederzeit nachholen.
+  const stilNochOffen = empf.was === 'stilprofil' || (empf.upload && empf.upload.kind === 'stilreferenz')
+  if (stilNochOffen) {
+    const ueberspringen = el('button', 'knopf knopf-still', 'Überspringen, später nachholen')
+    ueberspringen.onclick = () => oeffneThema()
+    knopfBox.append(ueberspringen)
   }
 }
 
@@ -233,7 +367,7 @@ function renderTore(tore) {
     const wartet = aktiverRun && aktiverRun.tor === n && aktiverRun.zustand === 'WARTET_AUF_TOR'
     const li = el('li', t.freigegeben ? 'frei' : wartet ? 'wartet' : '')
     li.append(el('span', 'marke', t.freigegeben ? '✓' : String(n)))
-    li.append(el('span', 'tor-text', `TOR ${n} — ${namen[n]}`))
+    li.append(el('span', 'tor-text', `TOR ${n}: ${namen[n]}`))
     if (t.datum) li.append(el('span', 'tor-datum', t.datum))
     else if (wartet) li.append(el('span', 'tor-datum', 'wartet auf dich'))
     ol.append(li)
@@ -256,7 +390,7 @@ function uploadKnopf(text, kind, accept, { multiple = false } = {}) {
   return label
 }
 
-function renderSetup(setup, status) {
+function renderSetup(setup, status, cslEmpfehlung) {
   const ul = $('setup')
   ul.innerHTML = ''
   // Reihenfolge = Abhaengigkeit: erst Leitfaden hochladen, dann einlesen; erst Textproben, dann Profil.
@@ -265,7 +399,7 @@ function renderSetup(setup, status) {
       key: 'vorgaben',
       text: 'Hochschul-Vorgaben eingelesen',
       // Zwei Schritte an einem Punkt: Leitfaden hochladen, dann einlesen.
-      upload: { kind: 'leitfaden', text: '+ Leitfaden', accept: '.pdf,.docx,.md,.txt,.odt' },
+      upload: { kind: 'leitfaden', text: '+ Leitfaden', accept: '.pdf,.docx,.md,.txt,.odt', multiple: true },
       was: 'vorgaben',
       label: 'Einlesen',
     },
@@ -277,7 +411,14 @@ function renderSetup(setup, status) {
       was: 'stilprofil',
       label: 'Erstellen',
     },
-    { key: 'csl', text: 'Zitierstil (CSL) hinterlegt', upload: { kind: 'csl', text: '+ CSL-Datei', accept: '.csl' } },
+    {
+      key: 'csl',
+      text: 'Zitierstil (CSL) hinterlegt',
+      // Aus vorgaben.md ausgelesene Empfehlung anzeigen (falls vorhanden), statt den Nutzer die
+      // eigene Angabe des Systems selbst wiederfinden zu lassen (Testlauf-Befund).
+      hinweis: cslEmpfehlung ? `Empfehlung aus vorgaben.md: ${cslEmpfehlung}` : null,
+      upload: { kind: 'csl', text: '+ CSL-Datei', accept: '.csl' },
+    },
     { key: 'referenceDocx', text: 'Word-Vorlage (optional, Hochschul-Look)', optional: true, upload: { kind: 'referenz', text: '+ Word-Vorlage', accept: '.docx' } },
   ]
   // Optionale Punkte (Word-Vorlage) zaehlen nicht zur Vollstaendigkeit.
@@ -287,18 +428,35 @@ function renderSetup(setup, status) {
     const erledigt = !!setup[p.key]
     const li = el('li', erledigt ? 'erledigt' : 'offen')
     li.append(el('span', 'haken', erledigt ? '✓' : '○'))
-    const txt = el('span', null, p.text)
-    li.append(txt)
+    // Label und Hinweis/Zaehler stehen als eigene Zeilen in EINER Spalte (.checkliste-info) --
+    // vorher war der Hinweis ein Inline-Kind desselben Textknotens und brach mitten im Fliesstext
+    // um, statt sauber als zweite Zeile darunterzustehen.
+    const info = el('div', 'checkliste-info')
+    info.append(el('div', null, p.text))
+    if (!erledigt && p.upload && p.upload.zaehler) {
+      const n = (setup[p.upload.zaehler] || []).length
+      if (n) info.append(el('div', 'kapitel-meta', `${n} abgelegt`))
+      else if (p.hinweis) info.append(el('div', 'kapitel-meta', p.hinweis))
+    } else if (!erledigt && p.hinweis) {
+      // Punkte ohne Datei-Zaehler (z.B. CSL) hatten bisher NIE einen Hinweis gezeigt, weil er an
+      // die Zaehler-Bedingung oben gekoppelt war.
+      info.append(el('div', 'kapitel-meta', p.hinweis))
+    }
+    li.append(info)
     if (!erledigt) {
-      // Wenn ein Zaehler-Upload (Textproben): zeigen, wie viele schon da sind.
-      if (p.upload && p.upload.zaehler) {
-        const n = (setup[p.upload.zaehler] || []).length
-        if (n) txt.append(el('span', 'kapitel-meta', `  (${n} abgelegt)`))
-        else if (p.hinweis) txt.append(el('span', 'kapitel-meta', `  ${p.hinweis}`))
-      }
-      // Upload-Knopf (falls vorgesehen)
+      // Upload-Feld und Aktions-Knopf stehen in EINER Spalte mit fester Breite (.checkliste-aktionen)
+      // -- vorher waren es lose Geschwister mit je eigener, vom Text abhaengiger Breite.
+      const aktionen = el('div', 'checkliste-aktionen')
       if (p.upload) {
-        li.append(uploadKnopf(p.upload.text, p.upload.kind, p.upload.accept, { multiple: p.upload.multiple }))
+        aktionen.append(uploadKnopf(p.upload.text, p.upload.kind, p.upload.accept, { multiple: p.upload.multiple }))
+      }
+      // CSL-Auswahl zusaetzlich als durchsuchbares Dropdown statt nur manuellem Upload (baut auf
+      // der Empfehlung aus vorgaben.md auf, s. cslEmpfehlung) -- der Upload bleibt als Ausweg
+      // bestehen, falls der lokale Stil-Index fehlt oder ein ungewoehnlicher Stil gebraucht wird.
+      if (p.key === 'csl') {
+        const suchBtn = el('button', 'tat', 'Suchen')
+        suchBtn.onclick = () => oeffneCslSuche()
+        aktionen.append(suchBtn)
       }
       // Aktions-Knopf (Einlesen/Erstellen). Bei Abhaengigkeit erst freigeben, wenn Voraussetzung da.
       if (p.was) {
@@ -308,8 +466,9 @@ function renderSetup(setup, status) {
         btn.disabled = !bereit
         if (!bereit) btn.title = 'Zuerst mindestens einen eigenen Text hochladen.'
         btn.onclick = () => aktion({ was: p.was })
-        li.append(btn)
+        aktionen.append(btn)
       }
+      li.append(aktionen)
     }
     ul.append(li)
   }
@@ -330,39 +489,104 @@ function renderKapitel(p) {
   for (const k of soll) {
     const datei = dateien.get(k.nummer)
     const sz = statusZeilen.get(k.nummer) || {}
+    // Unterkapitel aus den ##/###-Ueberschriften der Kapiteldatei (parseUnterkapitel serverseitig);
+    // nur eine Anzeige, kein eigenes Konzept. Aeltere Zustaende ohne das Feld: als "keine" behandeln.
+    const unterkapitel = (datei && datei.unterkapitel) || []
+    const hatUnter = unterkapitel.length > 0
     const zeile = el('div', 'kapitel-zeile')
+    // Einklapp-Dreieck an der Kapitelzeile: klappt die Unterkapitel-Liste ein/aus. Immer gerendert
+    // (leer, wenn es keine Unterkapitel gibt), damit die Kapitelnummern buendig untereinander bleiben.
+    let unterliste = null
+    const einklapp = el('span', 'kapitel-einklapp' + (hatUnter ? '' : ' leer'))
+    if (hatUnter) {
+      einklapp.textContent = eingeklappteKapitel.has(k.nummer) ? '▸' : '▾'
+      einklapp.title = 'Unterkapitel ein-/ausklappen'
+      einklapp.onclick = () => {
+        const einklappen = !eingeklappteKapitel.has(k.nummer)
+        if (einklappen) eingeklappteKapitel.add(k.nummer)
+        else eingeklappteKapitel.delete(k.nummer)
+        if (unterliste) unterliste.style.display = einklappen ? 'none' : ''
+        einklapp.textContent = einklappen ? '▸' : '▾'
+      }
+    }
+    zeile.append(einklapp)
     zeile.append(el('span', 'kapitel-nr', String(k.nummer)))
     const info = el('div', 'kapitel-info')
-    info.append(el('div', 'kapitel-titel', k.titel))
-    const meta = datei
-      ? `${datei.woerter} Wörter · ${datei.anker.length} Belege`
-      : sz.claimPlan && !['—', '-', ''].includes(sz.claimPlan)
-        ? 'Plan liegt vor'
-        : 'noch nicht begonnen'
+    // Primaere Bezeichnung ist der kurze Arbeitstitel aus der Kapitelstruktur-Tabelle, wenn
+    // vorhanden -- der volle Roter-Faden-Satz brach in Sidebar, TOR-Liste und Dialogtiteln auf
+    // 1-2 Zeichen ab (Befund 5, Frontend-Review). Der Satz bleibt als Tooltip abrufbar.
+    const titelAnzeige = k.titelKurz || k.titel
+    const titelEl = el('div', 'kapitel-titel', titelAnzeige)
+    if (k.titelKurz) titelEl.title = k.titel
+    info.append(titelEl)
+    let meta
+    if (datei) {
+      meta = `${datei.woerter} Wörter · ${datei.anker.length} Belege`
+      // "fertig"-Signal pro Kapitel (Variante B: hat Text unter der Ueberschrift). Bewusst als
+      // "mit Text" beschriftet statt "fertig": Text heisst nicht TOR-4-geprueft (siehe STATUS 6.8).
+      if (hatUnter) {
+        const mitText = unterkapitel.filter((u) => u.hatText).length
+        meta += ` · ${mitText}/${unterkapitel.length} mit Text`
+      }
+    } else {
+      meta = sz.claimPlan && !['—', '-', ''].includes(sz.claimPlan) ? 'Plan liegt vor' : 'noch nicht begonnen'
+    }
     info.append(el('div', 'kapitel-meta', meta))
     zeile.append(info)
+    // Punkte + Aktions-Knoepfe als EINE Gruppe (.kapitel-aktionen): so wandert bei Platzmangel
+    // die ganze Gruppe gemeinsam in die naechste Zeile statt Titel/Wortzahl zu zerquetschen
+    // (vorher standen Punkte und Knoepfe als lose Geschwister direkt in .kapitel-zeile).
+    const aktionen = el('div', 'kapitel-aktionen')
     // Vier Punkte = Plan / geschrieben / geprüft / freigegeben
     const punkte = el('div', 'kapitel-punkte')
     const an = (v) => v && !['—', '-', ''].includes(v)
-    ;[an(sz.claimPlan), !!datei, an(sz.geprueft), an(sz.freigegeben)].forEach((on) =>
-      punkte.append(el('span', 'punkt' + (on ? ' an' : ''))),
-    )
-    zeile.append(punkte)
+    // Plan-Punkt zeigt nur, dass status.md ein Plan-Dokument nennt -- NICHT, ob TOR 3 dafür
+    // bereits freigegeben wurde (dafür fehlt serverseitig ein sauberes Pro-Kapitel-Signal ohne
+    // Lauf-Historien-Scan; bekannte Grenze, siehe PLAN-review-fixes.md Befund 4).
+    punkte.append(el('span', 'punkt' + (an(sz.claimPlan) ? ' an' : '')))
+    punkte.append(el('span', 'punkt' + (datei ? ' an' : '')))
+    // Geprüft-Punkt aus den tatsächlichen Prüfberichten (p.reviews) berechnet statt aus dem
+    // status.md-Freitext: ein BLOCKED-Bericht sah zuvor optisch identisch aus wie ein bestandener
+    // (Befund 4, Frontend-Review). Dieselbe Datenquelle, die der Server (tor-pruefer.mjs,
+    // kapitelPruefer) für TOR 4 bereits nutzt -- p.reviews kommt über denselben readAll()/
+    // zustandKompakt()-Zustand, den auch der Server für die Tor-Entscheidung liest.
+    const kapitelReviews = (p.reviews || []).filter((r) => r.kapitel === k.nummer)
+    const geprueftBlocked = kapitelReviews.some((r) => r.urteil === 'BLOCKED')
+    const geprueftPunkt = el('span', 'punkt' + (geprueftBlocked ? ' blockiert' : kapitelReviews.length ? ' an' : ''))
+    if (geprueftBlocked) geprueftPunkt.title = 'Mindestens ein Prüfbericht meldet BLOCKED, das Kapitel muss überarbeitet werden.'
+    punkte.append(geprueftPunkt)
+    punkte.append(el('span', 'punkt' + (an(sz.freigegeben) ? ' an' : '')))
+    aktionen.append(punkte)
     if (datei) {
       const btn = el('button', 'kapitel-knopf', 'Lesen')
-      btn.onclick = () => zeigeKapitelLese(k.nummer, k.titel)
-      zeile.append(btn)
+      btn.onclick = () => zeigeKapitelLese(k.nummer, titelAnzeige)
+      aktionen.append(btn)
       if (!aktiverRun) {
         const ueb = el('button', 'kapitel-knopf', 'Überarbeiten')
-        ueb.onclick = () => oeffneUeberarbeiten(k.nummer, k.titel)
-        zeile.append(ueb)
+        ueb.onclick = () => oeffneUeberarbeiten(k.nummer, titelAnzeige)
+        aktionen.append(ueb)
       }
     } else if (!aktiverRun) {
       const btn = el('button', 'kapitel-knopf', 'Beginnen')
       btn.onclick = () => aktion({ was: 'kapitel', nummer: k.nummer })
-      zeile.append(btn)
+      aktionen.append(btn)
     }
+    zeile.append(aktionen)
     box.append(zeile)
+    if (hatUnter) {
+      unterliste = el('div', 'kapitel-unterliste')
+      if (eingeklappteKapitel.has(k.nummer)) unterliste.style.display = 'none'
+      for (const u of unterkapitel) {
+        const uz = el('div', 'unterkapitel-zeile unter-ebene-' + u.ebene)
+        const marke = el('span', 'unterkapitel-marke' + (u.hatText ? ' an' : ''), u.hatText ? '✓' : '○')
+        marke.title = u.hatText ? 'Hat Text unter der Überschrift.' : 'Noch kein Text unter dieser Überschrift.'
+        uz.append(marke)
+        uz.append(el('span', 'unterkapitel-titel', (u.nummer ? u.nummer + ' ' : '') + u.titel))
+        uz.append(el('span', 'unterkapitel-woerter', u.woerter + ' W'))
+        unterliste.append(uz)
+      }
+      box.append(unterliste)
+    }
   }
 }
 
@@ -409,9 +633,63 @@ function renderQuellen(q) {
   }
 }
 
-function renderDokumente(builds) {
+/**
+ * Dauerhaft erreichbare Quellen-Aktionen -- vorher gab es fuer "Quellen sichten"/"pruefen" nur den
+ * einen ephemeren Platz in der Naechster-Schritt-Karte, der verschwindet, sobald eine andere
+ * Empfehlung Vorrang hat. Wer spaeter neue PDFs nachlegt oder eine Sucheaufgabe aktualisieren will,
+ * hatte dafuer keinen sichtbaren Knopf mehr (Testlauf-Befund: Quellen-Thema wirkte kaum vorhanden).
+ */
+function renderQuellenAktionen(p) {
+  const box = $('quellen-aktionen')
+  box.innerHTML = ''
+  if (aktiverRun) return // waehrend eines laufenden Vorgangs keine weitere Aktion anbieten
+  const q = p.quellen
+  const zeilen = []
+  if (p.status.tore.some((t) => t.nummer === 2 && t.freigegeben)) {
+    zeilen.push({
+      text: p.setup.suchauftraege ? 'Sucheaufträge aktualisieren' : 'Sucheaufträge erstellen',
+      was: 'rechercheplan',
+    })
+  }
+  if (q.verwaisteDateien.length) {
+    zeilen.push({ text: `Neue PDFs sichten (${q.verwaisteDateien.length})`, was: 'scan-quellen' })
+  }
+  const ungeprueft = q.register.filter((r) => !['CITABLE', 'VERWORFEN'].includes(r.status || 'NEU')).length
+  if (ungeprueft) {
+    zeilen.push({ text: `Auf Zitierfähigkeit prüfen (${ungeprueft})`, was: 'pruefe-quellen' })
+  }
+  for (const z of zeilen) {
+    const btn = el('button', 'tat', z.text)
+    btn.onclick = () => aktion({ was: z.was })
+    box.append(btn)
+  }
+}
+
+// Grunddokumente der Arbeit -- dauerhaft abrufbar, nicht nur waehrend der kurzen Tor-Box-Anzeige
+// (Testlauf-Befund: "Vorgaben einlesen" ist gar kein Tor und bekam nie einen Ansehen-Link, und die
+// Tor-eigenen Links verschwinden mit der Tor-Entscheidung). dokumenteFuerTor() deckt weiterhin die
+// lauf-/tor-spezifischen Dokumente ab (Plan, Reviews); hier stehen die immer gueltigen Grunddaten.
+const GRUNDDOKUMENTE = [
+  { key: 'vorgaben', label: 'Vorgaben', pfad: 'projekt/vorgaben.md' },
+  { key: 'stilprofil', label: 'Stilprofil', pfad: 'projekt/stilprofil.md' },
+  { key: 'forschungsfrage', label: 'Forschungsfrage', pfad: 'projekt/planning/forschungsfrage.md' },
+  { key: 'gliederung', label: 'Gliederung', pfad: 'projekt/outline/gliederung.md' },
+  { key: 'suchauftraege', label: 'Sucheaufträge', pfad: 'projekt/research/suchauftraege.md' },
+]
+
+function renderDokumente(p) {
   const box = $('dokumente-liste')
   box.innerHTML = ''
+  for (const d of GRUNDDOKUMENTE) {
+    if (!p.setup[d.key]) continue
+    const z = el('div', 'dok-zeile')
+    z.append(el('span', null, d.label))
+    const btn = el('button', 'tat', 'Ansehen')
+    btn.onclick = () => zeigeDatei(d.pfad, d.label)
+    z.append(btn)
+    box.append(z)
+  }
+  const builds = p.builds
   if (!builds.length) {
     box.append(el('p', 'kapitel-meta', 'Noch kein Word-Dokument. Mit „Vorschau" erzeugst du eins zum Ansehen.'))
   } else {
@@ -424,7 +702,6 @@ function renderDokumente(builds) {
       box.append(z)
     }
   }
-  const p = zustand.projekt
   const kann = p.setup.vorgaben && p.kapitelDateien.length > 0
   if (kann && !aktiverRun) {
     const btn = el('button', 'knopf knopf-sekundaer', 'Vorschau erzeugen')
@@ -437,7 +714,8 @@ function renderDokumente(builds) {
 // ---------------------------------------------------------------- Bühne & Live-Stream
 
 const verlaufPuffer = [] // { art, ... } des aktiven Laufs
-let letzterFehlerRunId = null // welcher FEHLER-Lauf schon weggeklickt wurde
+let verlaufPufferRunId = null // zu welchem Lauf verlaufPuffer gerade gehoert
+let letzterFehlerRunId = null // welcher FEHLER-Lauf schon "gesehen" ist (weggeklickt oder live verfolgt)
 function renderBuehne() {
   const leer = $('buehne-leer')
   const torBox = $('tor-box')
@@ -450,6 +728,13 @@ function renderBuehne() {
     status.innerHTML = ''
     // Zuletzt gescheiterten Lauf sichtbar machen — sonst verschwindet ein Fehler spurlos.
     const gescheitert = (zustand.runs || []).find((r) => r.zustand === 'FEHLER')
+    // Wurde dieser Fehllauf live mitverfolgt, steht "✕ ... beendet" schon im Verlauf darunter --
+    // dann gilt er als gesehen, ohne dass die Box/der Schliessen-Knopf noetig waeren. Ohne diese
+    // Unterscheidung blieb der Titel dauerhaft auf einem laengst erledigten Fehllauf haengen und
+    // ueberschrieb noch den Titel spaeterer, erfolgreicher Laeufe (Regression, Testlauf-Befund).
+    if (gescheitert && letzterFehlerRunId !== gescheitert.id && verlaufPufferRunId === gescheitert.id) {
+      letzterFehlerRunId = gescheitert.id
+    }
     if (gescheitert && letzterFehlerRunId !== gescheitert.id) {
       $('buehne-titel').textContent = gescheitert.titel
       leer.hidden = true
@@ -457,19 +742,36 @@ function renderBuehne() {
       box.style.flexDirection = 'column'
       box.style.alignItems = 'flex-start'
       box.append(el('div', null, `✕ „${gescheitert.titel}" wurde nicht abgeschlossen.`))
-      if (gescheitert.fehler) box.append(el('div', 'kapitel-meta', gescheitert.fehler))
+      // Nur die laienverstaendliche Klartext-Variante zeigen, nie das rohe fehler-Feld (kann
+      // interne Bug-IDs/Systembegriffe oder eine rohe Exception-Message enthalten, Befund 3).
+      // Fallback fuer Laeufe aus einer Zeit vor diesem Feld (persistiert in runs.json).
+      box.append(el('div', 'kapitel-meta', gescheitert.fehlerAnzeige || 'Es ist ein technischer Fehler aufgetreten.'))
+      // Haertung gegen Server-Neustart mitten im Lauf: der In-Memory-Verlauf ist dann weg, aber
+      // engine.mjs schreibt jedes Ereignis zusaetzlich auf die Platte mit (verlauf-persistenz.mjs).
+      // Nachtraeglich abrufbar, auch wenn dieser Fehllauf nicht live mitverfolgt wurde.
+      const verlaufBtn = el('button', 'knopf knopf-still', 'Verlauf dieses Laufs ansehen')
+      verlaufBtn.style.marginTop = '0.5rem'
+      verlaufBtn.onclick = async () => {
+        try {
+          const j = await api(`/api/verlauf?runId=${encodeURIComponent(gescheitert.id)}`)
+          const ziel = $('verlauf')
+          ziel.innerHTML = ''
+          for (const ev of j.ereignisse) verarbeiteLaufEreignis({ ...ev, kanal: 'lauf', runId: gescheitert.id })
+        } catch (e) {
+          alert(e.message)
+        }
+      }
+      box.append(verlaufBtn)
       const btn = el('button', 'knopf knopf-sekundaer', 'Schließen')
       btn.style.marginTop = '0.5rem'
       btn.onclick = () => {
         letzterFehlerRunId = gescheitert.id // nicht erneut zeigen
         renderBuehne()
       }
-      // Nur zeigen, wenn der Verlauf nicht ohnehin denselben Fehler enthaelt.
+      box.append(btn)
       const verlauf = $('verlauf')
-      if (!verlaufPuffer.length) {
-        verlauf.innerHTML = ''
-        verlauf.append(box)
-      }
+      verlauf.innerHTML = ''
+      verlauf.append(box)
       return
     }
     $('buehne-titel').textContent = 'Bereit'
@@ -485,7 +787,11 @@ function renderBuehne() {
     zeigeTor(aktiverRun)
   } else {
     // Laufender Vorgang: Puls + Abbrechen-Knopf, damit ein haengender Lauf die App nicht sperrt.
-    status.innerHTML = '<span class="puls"></span> arbeitet …'
+    // Direkt nach einer Chat-Nachricht am Tor einen Bezug dazu zeigen statt des generischen Texts --
+    // sonst wirkt der Wechsel von Tor-Box zu "arbeitet ..." wie ein Abbruch statt wie Fortschritt.
+    status.innerHTML = chatGeradeGesendet
+      ? '<span class="puls"></span> verarbeitet deine Nachricht …'
+      : '<span class="puls"></span> arbeitet …'
     const stop = el('button', 'knopf knopf-sekundaer', 'Vorgang abbrechen')
     stop.style.marginLeft = '0.75rem'
     stop.style.padding = '0.3rem 0.8rem'
@@ -573,7 +879,7 @@ async function ladeUndZeigePlan(kapitel, box, anfrageToken) {
       f.append(el('span', null, plan.funktion))
       box.append(f)
     }
-    const ueberschrift = el('div', 'plan-ueberschrift', `${plan.schritte.length} geplante Aussage(n) — bitte einzeln prüfen:`)
+    const ueberschrift = el('div', 'plan-ueberschrift', `${plan.schritte.length} geplante Aussage(n), bitte einzeln prüfen:`)
     box.append(ueberschrift)
 
     for (const s of plan.schritte) {
@@ -662,13 +968,28 @@ function verarbeiteLaufEreignis(m) {
   }
   if (['lauf_ende', 'abgebrochen', 'tor_entschieden'].includes(m.art)) {
     if (m.art === 'tor_entschieden') verlaufPuffer.length = 0
+    if (['lauf_ende', 'abgebrochen'].includes(m.art)) {
+      // Terminal fuer diesen Lauf -- der optimistische Platzhalter hat ausgedient (der naechste
+      // 'zustand'-Broadcast, der ohnehin gleich folgt, ist ab jetzt wieder autoritativ).
+      lokalerLauf = null
+      renderLaufAnzeige()
+    }
+    chatGeradeGesendet = false
     return
   }
+  // Sobald ein echtes Fortschritts-/Text-/Werkzeug-Ereignis eintrifft, gilt die Nachricht als
+  // sichtbar in Bearbeitung -- der Uebergangstext hat seinen Zweck erfuellt.
+  if (['text', 'fortschritt', 'werkzeug'].includes(m.art)) chatGeradeGesendet = false
 
   const verlauf = $('verlauf')
   let zeile = null
   if (m.art === 'text') {
-    zeile = el('div', 'v-zeile v-text', m.text)
+    // Agententext kann Markdown enthalten (**fett**, *kursiv*) -- bisher stand das als Rohtext da.
+    // Zeilenweise escapen+inline rendern (dieselben reinen Helfer wie render-markdown.mjs fuer die
+    // Kapitel-Leseansicht), Zeilenumbrueche als <br> erhalten. Kein Block-Markdown noetig: Live-
+    // Verlaufszeilen sind kurze Statustexte, keine ganzen Kapitel.
+    zeile = el('div', 'v-zeile v-text')
+    zeile.innerHTML = entferneGedankenstriche(m.text).split('\n').map((z) => inline(escapeHtml(z))).join('<br>')
   } else if (m.art === 'fortschritt') {
     zeile = el('div', 'v-zeile v-fortschritt')
     if (m.subagent) zeile.append(el('span', 'agent', m.subagent))
@@ -687,10 +1008,14 @@ function verarbeiteLaufEreignis(m) {
     zeile.append(el('span', null, m.fehler ? '✕ Mit Fehler beendet' : '✓ Schritt fertig'))
     if (teile.length) zeile.append(el('span', null, teile.join(' · ')))
   } else if (m.art === 'fehler') {
-    zeile = el('div', 'v-zeile v-verstoss', `Fehler: ${m.text}`)
+    // Nur die Klartext-Variante zeigen, nie m.text (kann interne Bug-IDs/Systembegriffe oder eine
+    // rohe Exception-Message enthalten, Befund 3, Frontend-Review) -- auch waehrend der Lauf noch
+    // aktiv ist geht dieselbe rohe Meldung sonst schon live raus, bevor der Lauf terminal wird.
+    zeile = el('div', 'v-zeile v-verstoss', `Fehler: ${m.anzeige || 'Es ist ein technischer Fehler aufgetreten.'}`)
   }
   if (zeile) {
     verlaufPuffer.push(m)
+    if (m.runId != null) verlaufPufferRunId = m.runId
     verlauf.append(zeile)
     verlauf.scrollTop = verlauf.scrollHeight
   }
@@ -709,8 +1034,62 @@ function werkzeugLabel(m) {
 
 function renderKosten() {
   const t = sitzungTokens.input + sitzungTokens.output
-  $('kosten').textContent = t ? `${(t / 1000).toFixed(0)}k Token diese Sitzung` : ''
+  $('kosten').textContent = t ? `${(t / 1000).toFixed(0)}k Token diese Sitzung` : 'Token-Statistik'
 }
+
+/**
+ * Popover mit sitzungsuebergreifender Historie -- vorher zeigte die Kopfzeile nur eine einzelne
+ * Zahl fuer die laufende (per Reload verlorene) Browser-Sitzung, keine Historie ueber Sitzungen/
+ * Tage hinweg (Testlauf-Befund, zweite Sitzung). Jedes Oeffnen holt die Historie frisch (billiger
+ * lokaler Request, kein Caching-Risiko bei waehrenddessen laufenden Auftraegen).
+ */
+$('kosten').onclick = async () => {
+  const pop = $('kosten-popover')
+  if (!pop.hidden) {
+    pop.hidden = true
+    $('kosten').setAttribute('aria-expanded', 'false')
+    return
+  }
+  try {
+    const j = await api('/api/token-historie')
+    renderKostenPopover(j.eintraege || [])
+    pop.hidden = false
+    $('kosten').setAttribute('aria-expanded', 'true')
+  } catch (e) {
+    alert(e.message)
+  }
+}
+function renderKostenPopover(eintraege) {
+  const pop = $('kosten-popover')
+  pop.innerHTML = ''
+  const heute = new Date().toISOString().slice(0, 10)
+  const agg = aggregiereHistorie(eintraege, heute)
+  const zeile = (label, wert) => {
+    const z = el('div', 'kosten-zeile')
+    z.append(el('span', null, label))
+    z.append(el('strong', null, wert))
+    pop.append(z)
+  }
+  const tokenText = (n) => (n ? `${(n / 1000).toFixed(0)}k Token` : '0 Token')
+  zeile('Diese Sitzung', tokenText(sitzungTokens.input + sitzungTokens.output))
+  zeile('Heute', `${tokenText(agg.heuteTokens)} · ${agg.heuteKosten.toFixed(2)} $`)
+  zeile('Insgesamt', `${tokenText(agg.gesamtTokens)} · ${agg.gesamtKosten.toFixed(2)} $`)
+  zeile('Ø pro Lauf', agg.anzahlLaeufe ? tokenText(agg.proLaufTokens) : '—')
+  zeile('Ø pro Tag', agg.proTagTokens ? tokenText(agg.proTagTokens) : '—')
+}
+document.addEventListener('click', (e) => {
+  const pop = $('kosten-popover')
+  if (!pop.hidden && e.target !== $('kosten') && !pop.contains(e.target)) {
+    pop.hidden = true
+    $('kosten').setAttribute('aria-expanded', 'false')
+  }
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('kosten-popover').hidden) {
+    $('kosten-popover').hidden = true
+    $('kosten').setAttribute('aria-expanded', 'false')
+  }
+})
 
 // ---------------------------------------------------------------- Aktionen
 
@@ -718,6 +1097,7 @@ let aktionLaeuft = false
 async function aktion(body) {
   if (aktionLaeuft) return
   aktionLaeuft = true
+  renderLaufAnzeige() // sofortiges Feedback, noch bevor die Server-/WS-Bestaetigung eintrifft
   verlaufPuffer.length = 0
   $('verlauf').innerHTML = ''
   // Ein neuer Lauf startet -- seine seq faengt beim Server wieder bei 1 an. Den Hochwasserstand
@@ -726,11 +1106,13 @@ async function aktion(body) {
   letzteSeq = -1
   letzteSeqRunId = null
   try {
-    await api('/api/aktion', body)
+    const antwort = await api('/api/aktion', body)
+    if (antwort?.run) lokalerLauf = { id: antwort.run.id, titel: antwort.run.titel }
   } catch (e) {
     alert(e.message)
   } finally {
     aktionLaeuft = false
+    renderLaufAnzeige()
   }
 }
 
@@ -751,9 +1133,16 @@ async function sendeNachricht(runId) {
   const text = $('chat-eingabe').value.trim()
   if (!text) return
   $('chat-eingabe').value = ''
+  // Sofort echoen, BEVOR die Server-Antwort da ist: der Verlauf zeigt sonst kommentarlos "arbeitet
+  // ...", ohne dass je sichtbar wurde, dass die Nachricht angekommen ist.
+  const zeile = el('div', 'v-zeile v-text v-eigene', `Du: ${text}`)
+  $('verlauf').append(zeile)
+  $('verlauf').scrollTop = $('verlauf').scrollHeight
+  chatGeradeGesendet = true
   try {
     await api('/api/nachricht', { runId, text })
   } catch (e) {
+    chatGeradeGesendet = false
     alert(e.message)
   }
 }
@@ -792,7 +1181,7 @@ function schliesseOverlay(id) {
 // Fokus-Fang: Tab innerhalb des offenen Overlays halten.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return
-  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
+  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'csl-overlay', 'vorschlaege-overlay']
     .map((id) => $(id))
     .find((o) => !o.hidden)
   if (!offen) return
@@ -815,8 +1204,17 @@ async function zeigeDatei(pfad, titel) {
   try {
     const j = await api(`/api/datei?pfad=${encodeURIComponent(pfad)}`)
     $('datei-titel').textContent = titel || pfad
-    // Claim-Anker sind fuer den Menschen unsichtbar — im Viewer dezent zeigen, nicht verbergen.
-    $('datei-inhalt').textContent = j.text
+    const inhalt = $('datei-inhalt')
+    // Markdown-Dateien gerendert zeigen (Testlauf-Befund: roher Text schwer lesbar bei viel
+    // Formatierung) -- alles andere (z.B. .csv) bleibt Rohtext, denselben Renderer wie die Kapitel-
+    // Leseansicht nutzen, aber ohne Claim-/Zitat-Kontext (leere claims/quellen, keine Belege zeigen).
+    const istMarkdown = /\.md$/i.test(pfad)
+    inhalt.classList.toggle('lese-inhalt', istMarkdown)
+    if (istMarkdown) {
+      inhalt.innerHTML = rendereKapitel(j.text, { claims: {}, quellen: {}, zeigeBelege: false })
+    } else {
+      inhalt.textContent = j.text
+    }
     oeffneOverlay('datei-overlay', 'datei-schliessen')
   } catch (e) {
     alert(e.message)
@@ -837,7 +1235,7 @@ async function zeigeKapitelLese(nummer, titel) {
   try {
     leseDaten = await api(`/api/kapitel-ansicht?nummer=${encodeURIComponent(nummer)}`)
     leseKapitel = nummer
-    $('lese-titel').textContent = `Kapitel ${nummer}${titel ? ' — ' + titel : ''}`
+    $('lese-titel').textContent = `Kapitel ${nummer}${titel ? ': ' + titel : ''}`
     renderLese()
     $('lese-ueberarbeiten').onclick = () => {
       schliesseOverlay('lese-overlay')
@@ -883,12 +1281,142 @@ $('thema-start').onclick = () => {
   aktion({ was: 'forschungsfrage', thema })
 }
 
+// ---------------------------------------------------------------- CSL-Stil suchen
+
+let cslSucheToken = 0
+function oeffneCslSuche() {
+  $('csl-suche').value = ''
+  $('csl-treffer').innerHTML = ''
+  $('csl-hilfe').hidden = true
+  oeffneOverlay('csl-overlay', 'csl-suche')
+  ladeCslTreffer('')
+}
+async function ladeCslTreffer(q) {
+  const eigenerToken = ++cslSucheToken
+  try {
+    const j = await api(`/api/csl-suche?q=${encodeURIComponent(q)}`)
+    if (eigenerToken !== cslSucheToken) return // eine neuere Eingabe hat diese Anfrage ueberholt
+    renderCslTreffer(j.treffer, q)
+  } catch (e) {
+    if (eigenerToken !== cslSucheToken) return
+    $('csl-treffer').innerHTML = ''
+    $('csl-hilfe').hidden = false
+  }
+}
+function renderCslTreffer(treffer, q) {
+  const box = $('csl-treffer')
+  box.innerHTML = ''
+  if (!treffer.length) {
+    // Leerer Index (kein lokaler Klon vorhanden) vs. echte Nulltreffer bei einer Suche unterscheiden.
+    $('csl-hilfe').hidden = !!q
+    if (q) box.append(el('li', 'csl-leer', 'Keine Treffer.'))
+    return
+  }
+  $('csl-hilfe').hidden = true
+  for (const t of treffer) {
+    const li = el('li')
+    const btn = el('button', 'csl-treffer-knopf', t.titel)
+    btn.onclick = () => uebernehmeCsl(t.dateiname)
+    li.append(btn)
+    box.append(li)
+  }
+}
+async function uebernehmeCsl(dateiname) {
+  try {
+    await api('/api/csl-uebernehmen', { dateiname })
+    schliesseOverlay('csl-overlay')
+  } catch (e) {
+    alert(e.message)
+  }
+}
+$('csl-schliessen').onclick = () => schliesseOverlay('csl-overlay')
+$('csl-overlay').onclick = (e) => {
+  if (e.target === $('csl-overlay')) schliesseOverlay('csl-overlay')
+}
+let cslSucheDebounce = null
+$('csl-suche').addEventListener('input', () => {
+  clearTimeout(cslSucheDebounce)
+  cslSucheDebounce = setTimeout(() => ladeCslTreffer($('csl-suche').value), 200)
+})
+
+// ---------------------------------------------------------------- Quellen-Vorschläge (OpenAlex)
+
+let vorschlaegeToken = 0
+$('vorschlaege-oeffnen').onclick = () => {
+  $('vorschlaege-suche').value = ''
+  $('vorschlaege-treffer').innerHTML = ''
+  oeffneOverlay('vorschlaege-overlay', 'vorschlaege-suche')
+}
+async function ladeVorschlaege(q) {
+  const text = (q || '').trim()
+  if (!text) {
+    $('vorschlaege-treffer').innerHTML = ''
+    return
+  }
+  const eigenerToken = ++vorschlaegeToken
+  try {
+    const j = await api(`/api/quellen-vorschlaege?q=${encodeURIComponent(text)}`)
+    if (eigenerToken !== vorschlaegeToken) return // eine neuere Eingabe hat diese Anfrage ueberholt
+    renderVorschlaege(j.treffer)
+  } catch (e) {
+    if (eigenerToken !== vorschlaegeToken) return
+    $('vorschlaege-treffer').innerHTML = ''
+    $('vorschlaege-treffer').append(el('li', 'vorschlaege-leer', 'Suche fehlgeschlagen: ' + e.message))
+  }
+}
+function renderVorschlaege(treffer) {
+  const box = $('vorschlaege-treffer')
+  box.innerHTML = ''
+  if (!treffer.length) {
+    box.append(el('li', 'vorschlaege-leer', 'Keine Treffer (oder OpenAlex gerade nicht erreichbar).'))
+    return
+  }
+  for (const t of treffer) {
+    const li = el('li', 'vorschlaege-zeile')
+    li.append(el('div', 'vorschlaege-titel', t.titel))
+    const autorenText = t.autoren.length ? t.autoren.join(', ') : 'Autor:innen unbekannt'
+    li.append(el('div', 'vorschlaege-meta', `${autorenText}${t.jahr ? ' · ' + t.jahr : ''}`))
+    if (t.abstract) {
+      const kurz = t.abstract.length > 320 ? t.abstract.slice(0, 317).trim() + '…' : t.abstract
+      li.append(el('div', 'vorschlaege-abstract', kurz))
+    }
+    const links = el('div', 'vorschlaege-links')
+    // Immer target=_blank + noopener: oeffnet in einem neuen Tab, keine automatische Uebernahme --
+    // der Mensch sichtet, laedt bei Eignung selbst herunter und legt die Datei wie gewohnt ab.
+    if (t.oaPdfUrl) {
+      const a = el('a', 'tat', 'PDF öffnen')
+      a.href = t.oaPdfUrl
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      links.append(a)
+    }
+    if (t.landingUrl) {
+      const a2 = el('a', 'tat', 'Auf OpenAlex ansehen')
+      a2.href = t.landingUrl
+      a2.target = '_blank'
+      a2.rel = 'noopener noreferrer'
+      links.append(a2)
+    }
+    li.append(links)
+    box.append(li)
+  }
+}
+$('vorschlaege-schliessen').onclick = () => schliesseOverlay('vorschlaege-overlay')
+$('vorschlaege-overlay').onclick = (e) => {
+  if (e.target === $('vorschlaege-overlay')) schliesseOverlay('vorschlaege-overlay')
+}
+let vorschlaegeDebounce = null
+$('vorschlaege-suche').addEventListener('input', () => {
+  clearTimeout(vorschlaegeDebounce)
+  vorschlaegeDebounce = setTimeout(() => ladeVorschlaege($('vorschlaege-suche').value), 300)
+})
+
 // ---------------------------------------------------------------- Kapitel überarbeiten
 
 let ueberarbeitenKapitel = null
 function oeffneUeberarbeiten(nummer, titel) {
   ueberarbeitenKapitel = nummer
-  $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ' — ' + titel : ''}`
+  $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ': ' + titel : ''}`
   oeffneOverlay('ueberarbeiten-overlay', 'ueberarbeiten-wunsch')
 }
 $('ueberarbeiten-schliessen').onclick = () => schliesseOverlay('ueberarbeiten-overlay')

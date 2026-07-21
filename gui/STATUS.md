@@ -35,10 +35,254 @@ behoben **und den lokalen Server für den `bypassPermissions`-Betrieb vollständ
 (Loopback-Bind, Origin+Host-Allowlist auf allen `/api`- und `/download`-Routen, fail-closed CSRF, kein
 CORS, Anti-Clickjacking-Header, Upload-Härtung, geschützte Kern-Dateien, `ANTHROPIC_API_KEY`-Warnung).
 
-**Der eine fehlende Beweis:** Ein **echter `/kapitel`-Lauf** durch die GUI (TOR 3 → schreiben →
-prüfen → TOR 4) wurde noch **nicht** gefahren. Die Tor-Erkennung ist mit Attrappen getestet, aber die
-Annahmen über das echte Skill-Verhalten (wo landet die Plandatei, in welchem Format die Prüfberichte)
-sind unverifiziert. **Das ist der wichtigste nächste Schritt** (Nutzer hat zugestimmt).
+**Update (2026-07-20, siehe `gui/TESTLAUF-BEFUNDE.md` für Details):** Der damals fehlende Beweis liegt
+jetzt vor. Ein echter Thesis-Testlauf hat die GUI bis TOR 3 → Kapitel schreiben → Reviews real
+durchlaufen (echter Browser, echter Agent-SDK-Lauf, 16 echte OA-Quellen) — die Annahmen über Plandatei-
+Pfad und OK/BLOCKED-Marker bestätigten sich. TOR 4 wurde in diesem Lauf zunächst NICHT erreicht (ein
+headless-Endlosschleifen-Bug, B-1, ~8,8 Mio. Token, sauber per GUI-Abbruch gestoppt). B-1 ist inzwischen
+behoben (Token-/Wiederholungs-Wächter in `engine.mjs`) **und live nachverifiziert**: ein echter
+`/ueberarbeiten`-Lauf durch die GUI (dieselbe Session) konvergierte danach sauber bis TOR 4, ohne den
+Wächter auszulösen, ≈3,19 $, 20 Schritte. Eine anschließende adversariale Multi-Agent-Verifikation der
+Fixes fand und behob zusätzlich mehrere reale Nebenläufigkeits-/Robustheitsfunde (u. a. brach der erste
+Wächter-Entwurf legitime parallele Subagent-Fanouts und sequentielle Claim-Register-Edits fälschlich
+ab — siehe Abschnitt 4).
+
+**Update (2026-07-20, Frontend-Review-Runde):** Ein visuelles Review (Recherche-Subagenten + echter
+Playwright-Browser gegen eine präparierte Projekt-Kopie) fand 7 weitere, im Code verifizierte
+UI-Befunde — von einem Layout, das bei normalem Zustand kollabiert (Kapitel-Zeile mit zwei
+Aktions-Knöpfen quetschte sich), über eine Karte, deren Text und Knopf auseinanderlaufen konnten
+(„Nächster Schritt"), bis zu internen Bug-IDs/rohen Fehlermeldungen, die ungefiltert in der
+Fehleranzeige einer Laiin landeten. Alle 7 behoben, inkl. eines neuen `titelKurz`-Felds (kurzer
+Arbeitstitel aus der Kapitelstruktur-Tabelle statt des vollen Roter-Faden-Satzes als Sidebar-Titel)
+und eines durchgängigen Klartext/`anzeige`-Feldes für alle vier Fehlerpfade in `engine.mjs`
+(technische Diagnose bleibt in `run.fehler`/Server-Logs, die Oberfläche zeigt nur noch die
+laienverständliche Variante). 151 GUI-Tests + 26 Hook-Tests grün, Testsuite um 11 neue Fälle
+gewachsen. Details/Reihenfolge der Einzelbefunde standen in `gui/PLAN-review-fixes.md` (nach
+Abschluss entfernt, wie dort selbst vorgesehen).
+
+**Update (2026-07-20, Politur-Runde nach Nutzer-Feedback):** Zwei konkrete Beschwerden zum
+Ersteindruck plus eine Durchsicht mit dem `frontend-design`-Skill. (1) Die Einrichtung-Zeilen
+wirkten „unstrukturiert" — jedes Upload-Feld/jeder Knopf war nur so breit wie sein eigener Text
+(„+ Leitfaden" ≠ „Einlesen" ≠ „+ Eigener Text" …), keine gemeinsame Spalte. Jetzt zwei feste
+Blöcke pro Zeile (`.checkliste-info` / `.checkliste-aktionen`), Aktionen immer gleich breit;
+dieselbe feste Mindestbreite jetzt auch für die Kapitel-Knöpfe (`.kapitel-knopf`). (2) Alle
+Gedankenstriche im sichtbaren Text („—") entfernt (13 Stellen in `index.html`, `app.js`,
+`tor-pruefer.mjs`, `render-markdown.mjs`, `projekt.mjs`), je nach Kontext durch Doppelpunkt,
+Komma, Punkt oder das im Design bereits etablierte „·" ersetzt — bewusst NICHT angefasst:
+Code-Kommentare und die Prompt-Texte an den Agenten (nie sichtbar). Nebenbefund dabei: der
+„Jetzt sichten"-Knopf im Diskrepanz-Banner war nie eigenständig gestylt (nur `.checkliste .tat`)
+und erschien im Dunkel-Theme als unformatierter Browser-Standardknopf — mitbehoben (`.tat` jetzt
+eine Basis-Regel, `.checkliste .tat` liefert nur noch die feste Breite obendrauf). 2 neue Tests
+(Struktur-Check der Einrichtung-Zeilen, Gedankenstrich-Sperre über mehrere Zustände), Testsuite
+jetzt bei **153 GUI-Tests** grün. Alles visuell mit echtem Playwright-Chromium verifiziert (Live-
+Server **und** eine Wegwerf-Fixture-Kopie, hell **und** dunkel) — siehe Abschnitt 4, der Punkt
+„Visuelle Prüfung im echten Browser" ist damit nicht mehr offen.
+
+**Update (2026-07-20, die 8 zurückgestellten Testlauf-Befunde behoben):** Die in Abschnitt 6 (alte
+Fassung) gesammelten, bewusst auf „später" verschobenen Befunde aus dem echten Testlauf sind jetzt
+umgesetzt — Details siehe Git-Historie/Diff dieser Runde, hier nur die Kurzfassung:
+- **Leitfaden-Upload erlaubt mehrere Dateien** (`multiple: true` an beiden Stellen, die ihn rendern).
+- **Sofortiges Klick-Feedback + durchgängiger „läuft gerade"-Indikator**: neue Kopfzeilen-Anzeige
+  (`#lauf-anzeige`), die optimistisch schon beim Klick erscheint (noch vor der Server-/WS-Antwort)
+  und solange sichtbar bleibt, wie ein Lauf aktiv ist; der Kopf ist jetzt `position: sticky`, damit
+  sie auch bei langen Seiten (viele Kapitel) nicht wegscrollt.
+- **Dauerhafte Ansicht der Grunddokumente**: die Dokumente-Karte zeigt jetzt zusätzlich
+  Vorgaben/Stilprofil/Forschungsfrage/Gliederung mit „Ansehen"-Knopf, unabhängig von einer
+  Tor-Entscheidung (vorher nur innerhalb der kurzlebigen Tor-Box erreichbar).
+- **Root-Cause-Fix „Endscreen blitzt nur kurz auf"**: Ursache gefunden — der `zustand`-WS-Handler
+  räumte den Live-Verlauf bei JEDEM Laufende weg, nicht nur bei einem echten Verbindungsabbruch,
+  weil der Server nach jedem Laufende ohnehin einen `zustand`-Broadcast schickt. Neue Unterscheidung
+  „seit dem letzten (Re-)Connect schon ein Live-Signal gesehen?" behebt das. Per Regressionstest
+  (simulierter WS-Reconnect vs. simulierter Normalabschluss) verifiziert — **noch nicht live im
+  echten Browser nachgestellt** (der ursprüngliche Befund war ebenfalls nur live beobachtet, nicht
+  reproduziert; das steht bei Gelegenheit noch aus).
+- **„OFFEN — bitte bestätigen"-Markierungen jetzt sichtbar** (strukturell wichtigster Punkt): der
+  Server liest generierte Dokumente (aktuell `vorgaben.md`) auf `**OFFEN...**`-Markierungen aus und
+  zeigt sie als eigene Zeilen im Diskrepanz-Banner, mit Knopf zur Datei — nicht mehr nur per
+  Dateisystem-Ausflug sichtbar.
+- **Stilprofil-Zwang gelockert**: ein „Überspringen, später nachholen"-Knopf an der
+  Naechster-Schritt-Karte führt trotz fehlendem Stilprofil direkt zur Forschungsfrage (die serverseitig
+  ohnehin nie davon abhing).
+- **CSL-Empfehlung aus vorgaben.md wiederverwendet**: der CSL-Setup-Punkt zeigt jetzt die im Dokument
+  zuerst genannte `.csl`-Datei als Hinweis, statt dass der Nutzer sie selbst wiederfinden muss (nur
+  Stufe 1 der Nutzer-Idee umgesetzt; automatischer Download aus dem CSL-Repository bleibt offen).
+
+11 neue Tests (5 serverseitig für die neuen Parser, 6 clientseitig), Suite jetzt bei **164 GUI-Tests**
+grün.
+
+**Update (2026-07-20, adversarielle Nachprüfung der 8 Fixes — 7 echte Regressionen behoben):** Ein
+14-Agenten-Workflow hat die obigen 8 Fixes gegenprüfen lassen (Review + unabhängige Verifikation je
+Befund, mit Code-Nachweis und teils empirischer Reproduktion). Ergebnis: 7 von 7 gemeldeten Verdachtsfällen
+bestätigt real, alle behoben:
+- **Upload-Race bei gleichnamigen Dateien**: der neue Mehrfach-Leitfaden-Upload (F1) ließ zwei
+  gleichnamige Dateien in einem Batch unabhängig auf denselben Pfad schreiben (`createWriteStream`
+  zweimal auf dasselbe Ziel) — stiller Datenverlust, empirisch reproduziert (8-MB-Datei komplett vom
+  zweiten Stream überschrieben, Server meldete `ok`). Jetzt: Namenskollision innerhalb eines Batches
+  wird wie jeder andere Validierungsfehler behandelt (klare Fehlermeldung, kein Schreibversuch).
+- **Kein Alles-oder-nichts bei Mehrfach-Upload**: eine ungültige Datei im selben Batch ließ den
+  Client „Upload fehlgeschlagen" für den gesamten Batch melden, obwohl gültige Dateien vorher bereits
+  auf die Platte geschrieben worden waren (kein Rollback). Jetzt: bereits geschriebene Dateien werden
+  bei jedem Batch-Fehler zurückgerollt (`rollback()`), die Fehlermeldung stimmt wieder mit dem
+  tatsächlichen Zustand überein.
+- **Root-Cause-Fix des F5-Fixes selbst**: die `frischNachVerbindungsaufbau`-Unterscheidung (oben)
+  behielt bei einem live mitverfolgten Fehllauf den Verlaufspuffer bei — dadurch griff die alte
+  „Verlauf schon leer?"-Prüfung der Fehlerbox nie mehr, `letzterFehlerRunId` wurde nie gesetzt, und
+  der Bühnen-Titel blieb dauerhaft auf dem längst erledigten Fehllauf hängen (überschrieb sogar den
+  Titel späterer, erfolgreicher Läufe). Neue `verlaufPufferRunId`-Zuordnung unterscheidet „live
+  mitverfolgt, gilt sofort als gesehen" von „nicht live gesehen, Box mit funktionierendem
+  Schließen-Knopf zeigen" (dabei nebenbei einen zweiten, unabhängigen Altbug behoben: der
+  Schließen-Knopf wurde erzeugt, aber nie ins DOM gehängt).
+- **Lauf-Anzeige war während der eigentlichen Laufzeit unsichtbar**: das genaue Gegenteil der
+  beworbenen Eigenschaft „bleibt sichtbar, solange ein Lauf aktiv ist" — der Server broadcastet
+  `zustand` nur bei `ende`/`tor`/`lauf_ende`/`abgebrochen`, nie beim Start; der Start-POST läuft
+  serverseitig fire-and-forget und löst sich fast sofort auf, wodurch die Anzeige schon vor dem
+  ersten inhaltlichen Fortschritt wieder verschwand. Neuer lokaler `lokalerLauf`-Platzhalter
+  überbrückt die Lücke zwischen erfolgreichem Start-POST und dem nächsten autoritativen Signal.
+- **Sticky-Kopf wurde vom Verbindungsbanner verdeckt**: zwei unabhängige `position: sticky; top: 0`-
+  Geschwister (`.verbindung`, `.kopf`) konkurrierten um dieselbe Viewport-Position, sobald beide
+  sichtbar waren (z. B. WS-Reconnect während eines langen Laufs) — per Playwright-Screenshot
+  reproduziert. Jetzt in einem gemeinsamen `.kopf-bereich`-Container, der als Ganzes sticky ist; die
+  Kinder stapeln sich im normalen Fluss. Mit echtem Playwright-Browser nachgestellt und verifiziert
+  (kein Overlap mehr, `.kopf` beginnt exakt dort, wo `.verbindung` endet).
+- **„Überspringen"-Knopf ignorierte eine bereits freigegebene TOR 1**: die Empfehlungs-Kette prüfte
+  „kein Stilprofil" vor „TOR 1 offen" — war TOR 1 längst freigegeben, aber nie ein Stilprofil erstellt
+  worden, blieb die Karte für immer auf „Stilprofil erstellen" hängen, und der Skip-Knopf öffnete bei
+  Klick erneut das Forschungsfrage-Overlay (ermöglichte einen unnötigen zweiten Forschungsfrage-Lauf
+  trotz bereits genehmigtem TOR 1). Jetzt sind alle Stilprofil-Zweige an `!tore[1]` gebunden.
+- **CSL-Empfehlung-Fehlalarm im Standardzustand**: `findeCslEmpfehlung()` fand in der UNAUSGEFÜLLTEN
+  vorgaben.md-Vorlage bereits die generische Zielpfad-Angabe „→ abzulegen unter `build/stil.csl`" und
+  zeigte sie als „Empfehlung" — sichtbar in JEDEM frisch geklonten Projekt, noch bevor `/vorgaben` je
+  gelaufen ist. Jetzt an `setup.vorgaben` (dieselbe `istAusgefuellt()`-Prüfung wie der Checklistenpunkt)
+  gegated.
+
+7 neue Regressionstests (2 serverseitig für die Upload-Fixes, 1 serverseitig für die CSL-Gating, 4
+clientseitig), Suite jetzt bei **171 GUI-Tests** grün.
+
+**Update (2026-07-20, dritte Sitzung — die 7 zurückgestellten Punkte aus Abschnitt 6 + Rechercheplaner-
+Anbindung):** Auf ausdrücklichen Wunsch des Nutzers ("plane die fragen bis zum ende … am ende commit")
+alle sechs zugesagten Punkte umgesetzt, plus ein zusätzlicher, während der Sitzung gemeldeter Befund
+(Recherche-Thema kaum sichtbar). Die Gliederungstiefe-Design-Frage blieb bewusst offen (Nutzer:
+"diesmal auslassen") — siehe Abschnitt 6, Punkt 8.
+- **Lauf-Status im Hauptwidget**: eine Chat-Nachricht am Tor liess die Tor-Box verschwinden und
+  zeigte nur "arbeitet …" ohne jeden Bezug zur Nachricht — wirkte wie ein Abbruch. Jetzt wird die
+  gesendete Nachricht sofort im Live-Verlauf echot und der Status zeigt "verarbeitet deine
+  Nachricht …", bis das erste echte Fortschrittsereignis eintrifft.
+- **Live-Verlauf gerendert statt Rohtext**: Agententext im Live-Verlauf enthält oft Markdown
+  (`**fett**`), das bisher als Rohtext mit sichtbaren Sternchen erschien. Zeilenweise mit denselben
+  reinen Helfern (`escapeHtml`/`inline`) gerendert, die `render-markdown.mjs` für die Kapitel-
+  Leseansicht nutzt — kein neues Konzept, kein Block-Markdown nötig (kurze Statuszeilen, keine Kapitel).
+- **Live-Verlauf-Persistenz gegen Server-Neustart**: neues Modul `verlauf-persistenz.mjs` schreibt
+  jedes Ereignis zusätzlich (best effort) als JSONL je Lauf nach `gui/state/verlauf/`. Neue Route
+  `GET /api/verlauf?runId=` liest zurück; ein gescheiterter Lauf bekommt einen "Verlauf dieses Laufs
+  ansehen"-Knopf, der den persistierten Verlauf nachträglich in die Bühne rendert.
+- **"Ansehen"-Overlay rendert Markdown**: `.md`-Dateien (vorgaben.md, forschungsfrage.md, …) werden
+  jetzt mit demselben Renderer wie die Kapitel-Leseansicht gezeigt (leere claims/quellen, keine
+  Belege), `.csv` bleibt Rohtext. Overlay auf die breitere `gross`-Klasse gestellt.
+- **Token-Statistik: sitzungsübergreifende Historie + Popover**: neues Modul `token-historie.mjs`
+  persistiert einen Eintrag pro abgeschlossenem Lauf (Tokens/Kosten über alle Turns des Laufs
+  aufsummiert, s. `engine.mjs`) in `gui/state/token-historie.json`. Die Kopfzeilen-Anzeige ist jetzt
+  ein Knopf, der ein Popover mit Sitzung/Heute/Insgesamt/Ø pro Lauf/Ø pro Tag öffnet (reine
+  Aggregations-Funktion in `gui/web/token-historie.mjs`, ohne DOM testbar, analog
+  `render-markdown.mjs`).
+- **CSL-Auswahl als durchsuchbares Dropdown**: neues Modul `csl-repo.mjs` indiziert `.csl`-Dateien in
+  `CSL_STYLES_REPO` (per ENV umlenkbar, Default ein Geschwisterordner neben diesem Repo — leere Liste
+  statt Fehler, falls nicht vorhanden, Portabilität). Ein "Suchen"-Knopf neben dem bestehenden
+  "+ CSL-Datei"-Upload öffnet eine Trefferliste; Übernahme kopiert die Datei nach
+  `projekt/build/stil.csl` (Whitelist über den geladenen Index, kein Pfad-Ausbruch möglich).
+- **Rechercheplaner an die GUI angebunden** (Nutzer-Befund während dieser Sitzung: "ich sehe auch
+  noch kein Quellen-Scan-Button oder so … generell ist das Thema Quellen etwas wenig präsent"): der
+  `rechercheplaner`-Agent hatte bisher weder Skill noch GUI-Aktion — komplett unerreichbar. Neue
+  Aktion `starteRechercheplan()` (trägt sein Ergebnis in `projekt/research/suchauftraege.md` ein,
+  kein Tor), als Empfehlung direkt nach TOR 2 eingehängt (vor dem PDF-Hochladen, nicht blockierend),
+  `suchauftraege.md` in die Dokumente-Karte aufgenommen. Zusätzlich: "Quellen sichten"/"prüfen"
+  hatten nur den einen ephemeren Platz in der Naechster-Schritt-Karte — jetzt ein dauerhafter
+  "Quellen-Aktionen"-Block in der Quellen-Karte (Sucheaufträge, neue PDFs sichten, auf
+  Zitierfähigkeit prüfen), sichtbar unabhängig von der gerade aktuellen Empfehlung.
+
+41 neue Tests, Suite jetzt bei **212 GUI-Tests** grün.
+
+**Update (2026-07-20, vierte Sitzung — Nutzung der neuen Recherche-Anbindung, Nachbesserungen):** Der
+Nutzer hat die dritte-Sitzung-Features benutzt und direktes Feedback gegeben (Tabellen-Darstellung,
+Umfang des Rechercheplaners, echte Quellen-Suche). Unterkapitel-Modellierung erneut auf Nutzer-Wunsch
+ausgelassen (siehe Abschnitt 6, Punkt 8).
+- **Markdown-Tabellen werden jetzt gerendert**: `suchauftraege.md`/`quellen-landkarte.md` sind
+  GFM-Tabellen — landeten bisher als ein einziger, kaum lesbarer Fliesstext-Absatz mit sichtbaren
+  `|`-Zeichen und rohem `<br>`. `render-markdown.mjs` erkennt jetzt Kopf-/Trennzeile/Body und rendert
+  eine echte `<table>`, `<br>` in Zellen (Konvention für Mehrzeiligkeit, z. B. Suchstrings je Sprache)
+  wird gezielt zurückübersetzt. Overlay dafür breiter gestellt (`min(1200px, 92vw)` statt 900px),
+  Tabellen selbst scrollbar (`display:block; overflow-x:auto`) statt die Seite zu sprengen; die
+  Kapitel-Leseansicht bleibt unabhängig davon auf ihrer lesbaren 72ch-Breite.
+- **Rechercheplaner gestrafft**: Agent-Definition + GUI-Prompt verlangen jetzt höchstens 6–8
+  priorisierte, gebündelte Suchaufträge statt einer Zeile pro Unterfrage, plus einen neuen Abschnitt
+  „## Empfohlener Quellenumfang" (Spanne, aus dem Umfangsbudget der Arbeit begründet).
+- **OpenAlex-Quellenvorschläge** (Nutzer: „vielleicht gibt es ja eine API … research subagent
+  losschicken"): ein Recherche-Agent verglich OpenAlex, Semantic Scholar, CrossRef, CORE, Europe PMC,
+  BASE — Google Scholar hat keine offizielle API (Scraping verstößt gegen ToS), SerpApi wäre eine
+  kostenpflichtige Drittanbieter-Lösung dafür (Nutzer-Entscheidung: vorerst nicht). **OpenAlex**
+  gewinnt: kein API-Key nötig, kostenlos, direkte Open-Access-PDF-Links, beste deutschsprachige
+  Geistes-/Sozialwissenschafts-Abdeckung. Neues Modul `openalex.mjs` + Such-Overlay im Cockpit (Titel/
+  Autor:innen/Jahr/Abstract/PDF-Link/OpenAlex-Landingpage). **Reine Vorschlagsschicht** — kein
+  „Übernehmen"-Knopf, alle Links öffnen extern (`target=_blank`), nichts wird automatisch
+  heruntergeladen oder ins Register eingetragen. Grundgesetz 3 („Der Mensch ist die Retrieval-
+  Schicht") bleibt damit unangetastet.
+- **CSL-Automatik nach `/vorgaben`**: erkennt `/vorgaben` eine eindeutige CSL-Empfehlung und liegt
+  noch keine `build/stil.csl`, wird sie jetzt automatisch aus dem lokalen CSL-Styles-Index übernommen
+  — eine bereits vorhandene Datei (manuell gewählt oder aus einer früheren Automatik) wird nie
+  überschrieben, manuelles Ändern (Suchen-Knopf, Upload) bleibt jederzeit möglich.
+- **„Entscheidung klären"-Mechanismus**: offene Rückfragen aus `vorgaben.md` (Diskrepanz-Banner,
+  Art „entscheidung") hatten bisher nur „Datei ansehen" (read-only) — keinen Weg, die Frage
+  tatsächlich zu beantworten (`/vorgaben` hat kein Tor, kein Chat-Ausweg für beendete Läufe).
+  Nutzer-Befund: „sehr viele Entscheidung-nötig-Fenster, keine Ahnung wo ich was entscheiden kann".
+  Jetzt klappt „Klären" ein Antwortformular direkt in der Banner-Zeile auf; die Antwort startet einen
+  neuen `vorgaben`-Lauf, der gezielt nur die betroffene Zeile aktualisiert.
+- **Gedankenstriche auch aus Dokument-Inhalten entfernt** (Nutzer: „gehen mir auf den Keks"): der
+  ältere Fix deckte nur statische UI-Texte ab, nicht agentengenerierte Dokumentinhalte (`vorgaben.md`,
+  Kapiteltext, Live-Verlauf-Agententext) — dort sind Gedankenstriche typische Modell-Prosa. Neue reine
+  Funktion `entferneGedankenstriche()` in `render-markdown.mjs`, angewendet in der Kapitel-Leseansicht,
+  dem „Ansehen"-Overlay und dem Live-Verlauf. **Betrifft nur die Anzeige**, nicht die gespeicherte
+  Datei/den DOCX-Export — das wäre ein Eingriff in Arbeitsinhalt, der nur schreibagent/Stil-Agenten
+  zusteht. Der Bis-Strich (–, U+2013, z. B. Seitenspannen) bleibt bewusst unangetastet.
+
+21 neue Tests, Suite jetzt bei **233 GUI-Tests** grün.
+
+**Update (2026-07-20, fünfte Sitzung — Unterkapitel-Anzeige gebaut, Gliederungstiefe-Frage geklärt):**
+Die lange offene Design-Frage aus Abschnitt 6, Punkt 8 ist entschieden und umgesetzt. In einer
+vorgeschalteten Klärung wählte der Nutzer: „fertig = hat Text unter der Überschrift" (Variante B) und
+den Tabellen-Guard mitnehmen. Umgesetzt als **reine Anzeige**, kein neues Konzept unterhalb der
+Kapitelebene (Grundgesetz 1 bleibt unangetastet):
+- **Server** (`projekt.mjs`): neue pure Funktion `parseUnterkapitel(text)` (Idiom wie
+  `parseCsv`/`leseUrteil`, ohne Dateisystem testbar) liest die `##`/`###`-Überschriften einer
+  geschriebenen Kapiteldatei, trennt optionale Gliederungsnummer vom Titel, zählt die Prosa *direkt*
+  unter der Überschrift (Claim-Anker/HTML-Kommentare zählen nicht), `hatText = woerter > 0`. In
+  `readKapitel()` eingebunden (`unterkapitel`-Feld). **Tabellen-Guard** in
+  `leseKapitelstrukturArbeitstitel()` (jetzt exportiert): eine `2.1`-Zeile in der Kapitelstruktur-
+  Tabelle wird übersprungen statt still den `titelKurz` von Kapitel 2 zu überschreiben (die in
+  Punkt 8 genannte latente Parsing-Kollision).
+- **Client** (`app.js`/`app.css`): einklappbares Dreieck je Kapitelzeile (Klappzustand in einem
+  modul-globalen `Set`, überlebt die häufigen WS-Re-Renders), eingerückte Unterkapitel-Liste mit
+  ✓ (hat Text) / ○ (leer), Wortzahl je Unterkapitel und ein „X/Y mit Text"-Zähler am Oberkapitel.
+  Bewusst als „mit Text" beschriftet, nicht „fertig": Text heißt nicht TOR-4-geprüft (die „zählen
+  statt Haken"-Linie aus Abschnitt 3, `readKapitel()`-Doku). Theme-tauglich (nur `var()`-Farben).
+- **Adversarielle Nachprüfung** (12-Agenten-Workflow, 5 Prüf-Linsen + Gegenprüfung je Fund): 6 reale
+  Befunde, alle behoben — eingerückte Überschriften werden jetzt wie in der Leseansicht erkannt
+  (Zeile getrimmt); eine reine Nummern-Überschrift („## 2.1" ohne Titel) legt die Nummer korrekt ins
+  `nummer`-Feld; die ○-Leer-Marke nutzt `--text-leise` statt des kontrastarmen `--rand` (~1,3:1, in
+  beiden Themes praktisch unsichtbar); drei Testlücken geschlossen (Persistenz über Re-Render,
+  Mehr-Kapitel-Isolation, „reiner Container"-Fall `##` mit nur `###`-Kindern). 1 Befund (führende
+  Inhaltszahl im Titel) als inert **widerlegt** (Anzeige setzt `nummer`+`titel` wieder zusammen,
+  Schachtelung nutzt `ebene`). **End-to-End im echten Browser** gegen eine Wegwerf-Fixture verifiziert:
+  Baum, Ein-/Ausklappen, Persistenz über einen echten Server-`zustand`-Broadcast, ○-Kontrast-Fix
+  (berechnete Farbe geprüft) und der Tabellen-Guard live bewiesen (Kapitel 2 zeigt „Grundlagen", nicht
+  die „2.1"-Zeile).
+- **Zwischenfall (behoben):** Eine parallele Verifikations-Session setzte beim Aufräumen ihrer
+  temporären Teständerungen `web/app.js` und `web/render.test.mjs` versehentlich per `git checkout` auf
+  HEAD zurück — das Feature war zu dem Zeitpunkt uncommitted. Beide Dateien wurden originalgetreu
+  wiederhergestellt und per `git diff` gegen den Ausgangsstand gegengeprüft (keine Duplikate, exakt der
+  Feature-Delta). Lehre: solche Feature-Arbeit zeitnah committen; uncommitted Änderungen im gemeinsamen
+  Working Tree sind gegen ein `git checkout` einer Parallel-Session ungeschützt.
+
+18 neue Tests (13 in der ersten Runde + 5 Regressionsguards aus der Nachprüfung), Suite jetzt bei
+**251 GUI-Tests** grün.
 
 ---
 
@@ -116,16 +360,30 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
   `package-lock.json` verankert (Clean-Room `node:20 npm ci` verifiziert); der laufende Server wurde per
   HTTP gegen die Härtungstests verifiziert (MIME korrekt, fremder Host/Origin → 403).
 
-**NICHT getestet (Risiken):** Nach dieser Runde sind der echte `/kapitel`-Lauf und die visuelle Prüfung
-im echten Browser (Chrome-Erweiterung nicht verbunden) die **einzigen verbleibenden Lücken**.
-- ⚠️ **Echter `/kapitel`-Lauf** (TOR 3 mit echtem argumentation-Agent, TOR 4 mit echten Reviews).
-  Die Annahmen: Plandatei landet in `planning/argumentation/kapitel-NN.md`; Prüfberichte enthalten
-  „BLOCKED"/„OK" so, wie `readReviews` es liest. **Beides unverifiziert.**
-- ⚠️ **Visuelle Prüfung im echten Browser** — die Claude-Chrome-Erweiterung war nicht verbunden.
-  Ein sichtbarer Bug wurde nur durch den Nutzer gefunden (`.mjs`-MIME, Seite war blank). DOM-Render-
-  Tests decken Struktur ab, nicht das gerenderte Bild.
-- Mehrere parallele Subagents im Stream (der echte `/scan-quellen`-Fall mit vielen PDFs).
-- Abo-Kapazität: reicht das 5-Stunden-Limit für einen vollen `/kapitel`-Lauf?
+**Seither zusätzlich bewiesen (2026-07-20):**
+- ✅ **Echter `/kapitel`/`/ueberarbeiten`-Lauf** durch die GUI, zweifach: der ursprüngliche Thesis-Testlauf
+  (TOR 3 → Kapitel schreiben → Reviews) und danach ein echter `/ueberarbeiten`-Lauf nach dem B-1-Fix
+  (konvergierte sauber bis TOR 4). Die Plandatei-/Review-Format-Annahmen waren korrekt.
+- ✅ **Paralleler Subagent-Fanout im Stream** (Task-Ereignisse mit `subagent_type`) — allerdings dabei
+  auch ein echter Bug gefunden: der erste Wächter-Entwurf (B-1-Fix) brach 16 parallele
+  `quellen-scanner`-Aufrufe und 24 sequentielle `claim-register.csv`-Edits fälschlich als Endlosschleife
+  ab (Signatur war nicht inhaltsbewusst). Behoben (`stream.mjs`/`engine.mjs`, content-Hash-Signatur) und
+  regressionsgetestet.
+
+**Seither zusätzlich bewiesen (2026-07-20, zwei Politur-Runden):**
+- ✅ **Visuelle Prüfung im echten Browser** — war lange die einzige offene „harte" Lücke (s. u.,
+  historisch), ist es nicht mehr. Nicht über die Claude-Chrome-Erweiterung (weiterhin nicht
+  verbunden), sondern über echtes Playwright-Chromium: Live-Server **und** eine eigens präparierte
+  Wegwerf-Projekt-Kopie (Playwright läuft dagegen, nie gegen echte Nutzerdaten) durchgesehen, hell
+  **und** dunkel, mehrere Bildschirmbreiten, mehrere Zustände (TOR-3-Entscheidung, blockiertes
+  Kapitel, abgebrochener Lauf). So wurden 7 UI-Befunde plus die Einrichtung-Symmetrie/Gedankenstrich-
+  Runde überhaupt erst sichtbar — reine DOM-Render-Tests hätten keinen davon gefunden.
+
+**NICHT getestet (verbleibende Risiken):**
+- Abo-Kapazität: reicht das 5-Stunden-Limit für einen vollen Mehrkapitel-Lauf (alle 7 Kapitel am Stück)?
+- Ein zweiter, echter `/kapitel`-Lauf (nicht nur `/ueberarbeiten`) NACH dem B-1-Fix — verifiziert wurde
+  bislang nur der `/ueberarbeiten`-Pfad live; `/kapitel` durchläuft dieselbe `_laufeTurn`-Maschine, ist
+  aber noch nicht eigens live nachgefahren.
 
 ---
 
@@ -147,23 +405,67 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 
 ## 6. Nächste Schritte (priorisiert)
 
-1. **[WICHTIGSTE] Echten `/kapitel`-Lauf verifizieren** (Nutzer hat zugestimmt).
-   Teilweise entschärft: die statische Verifikation dieser Runde bestätigte, dass die
-   Tor-Erkennungs-Annahmen (Plandatei-Pfad, OK/BLOCKED-Marker) mit den echten `.claude/`-Skills
-   übereinstimmen — noch offen ist der **LIVE-Lauf mit echten Agenten/PDF**.
-   Vorgehen: Demo-Kopie mit gültigen Voraussetzungen ausstatten (freigegebene Frage + Gliederung +
-   mind. eine CITABLE-Quelle mit echter PDF), dann `/kapitel N` durch die GUI fahren und beobachten,
-   ob der Motor sauber an TOR 3 (Plandatei da) und TOR 4 (Kapitel + Reviews, kein BLOCKED) anhält.
-   Falls die Annahmen nicht stimmen: `tor-pruefer.mjs` an das echte Skill-Verhalten anpassen.
-   *Hürde:* Braucht eine echte lesbare PDF als Quelle (der Mensch ist die Retrieval-Schicht — Quellen
-   dürfen nie erfunden werden). Für den reinen Integrationstest ist eine kleine echte Fixture-PDF ok.
+1. **Nutzer-Wunsch für die nächste Sitzung: einen echten Durchlauf anhand eines realen Beispiels
+   durchspielen.** Kompletter Weg durch die GUI mit einem konkreten Thema (Forschungsfrage →
+   Gliederung → Quellen hochladen/sichten/prüfen → mind. ein Kapitel bis TOR 4) — deckt zugleich den
+   noch offenen Punkt „echter `/kapitel`-Lauf (nicht nur `/ueberarbeiten`) nach dem B-1-Fix" ab (s.
+   Abschnitt 4) und zeigt die Politur-Fixes dieser Sitzung im echten Gebrauch statt nur an
+   Kunstzuständen. Das echte Projekt (`projekt/`) steht aktuell auf frischer `SETUP`-Phase, 0 Quellen
+   — entweder darauf aufsetzen oder ein neues Beispielthema wählen, Nutzer entscheidet zu Sitzungsbeginn.
 2. **Register-Korrektur nach dem Kombi-Prinzip des Nutzers**: Gespräch am Tor als Normalweg + eine
    **strukturierte Bedienung als Sicherheitsnetz**, wenn das Gespräch nicht greift (falsch erkannte
    Quelle korrigieren, Claim sichtbar verwalten/streichen).
 3. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
    lassen oder in Klartext übersetzen („prüft gerade deine Quellen…").
 4. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
-5. **Visuelle Politur** nach dem echten Browser-Durchgang des Nutzers.
+5. **Optional, noch nicht angefasst:** Schriftgrößen-Skala vereinheitlichen — die App nutzt aktuell
+   ~10 knapp benachbarte Größen (0.72rem–0.95rem) ohne klare Stufen; im Design-Review aufgefallen,
+   aber bewusst nicht selbst entschieden (kein konkretes Nutzer-Feedback dazu, anders als bei der
+   Einrichtung-Symmetrie).
+6. ~~Aus dem laufenden realen Testlauf (2026-07-20), noch offen — Nutzer bewusst auf „später"
+   verschoben~~ — **erledigt, siehe Abschnitt 2, „Update (2026-07-20, die 8 zurückgestellten
+   Testlauf-Befunde behoben)".** Die Detailbeschreibungen der einzelnen 8 Befunde (Leitfaden-Upload,
+   fehlendes Klick-Feedback, fehlender Lauf-Indikator, fehlende Dokumenten-Ansicht, Endscreen-Flash,
+   unsichtbare OFFEN-Markierungen, erzwungenes Stilprofil, fehlender CSL-Schritt) stehen weiterhin in
+   der Git-Historie dieser Datei, falls die Herleitung nochmal gebraucht wird. Offen bleibt aus dieser
+   Liste nur: der Endscreen-Flash-Fix ist per Regressionstest abgesichert, aber noch nicht live im
+   echten Browser nachgestellt (s. Abschnitt 2).
+7. ~~Aus dem laufenden realen Testlauf (2026-07-20, zweite Sitzung), noch offen — Nutzer bewusst auf
+   „später" verschoben~~ — **6 von 7 Punkten erledigt, siehe Abschnitt 2, „Update (2026-07-20, dritte
+   Sitzung — die 7 zurückgestellten Punkte aus Abschnitt 6 + Rechercheplaner-Anbindung)".** Lauf-
+   Status im Hauptwidget, Live-Verlauf-Rendering, Live-Verlauf-Persistenz, Markdown im Ansehen-
+   Overlay, Token-Historie + Popover, CSL-Auswahl als Dropdown — plus zusätzlich, als eigener
+   Nutzer-Befund während dieser Sitzung gemeldet: die Rechercheplaner-Anbindung (das Recherche-/
+   Quellen-Thema war im Cockpit kaum sichtbar; `rechercheplaner` hatte weder Skill noch GUI-Aktion).
+   Nur die Gliederungstiefe-Design-Frage blieb bewusst offen (Nutzer: „diesmal auslassen") — siehe
+   Punkt 8.
+8. **Gliederungstiefe (1.1, 1.1.1) ist im System nirgends als eigenes Konzept modelliert** —
+     recherchiert, siehe Begruendung unten. `gliederung.md`s "Kapitelstruktur"-Tabelle kennt nur eine
+     flache `Nr.` (1, 2, …, n), ebenso `chapters/NN-titel.md` und der `claim_id`-Präfix `KNN` im
+     Claim-Evidence-Plan (`argumentation`-Agent). Alles unterhalb eines Kapitels (Unterkapitel wie
+     2.1/2.3.2, `##`/`###`-Überschriften) ist vollstaendig der freien Textstrukturierung des
+     `schreibagent` ueberlassen — kein Agent/Skill/Template adressiert das. Die Argumentationslinie im
+     Template erlaubt zwar `\d+\.\d+`-Nummern, `readGliederung()` in `gui/server/projekt.mjs` filtert
+     sie dort aber bewusst als "zu fein für den Überblick" heraus (Kommentar im Code). Würde jemand
+     eine `2.1`-Zeile in die "Kapitelstruktur"-Tabelle selbst schreiben, parst `leseKapitelstrukturArbeitstitel()`
+     nur die führende Ziffer (`Number(/^\d+/.exec(...))`) — das würde still mit der Kapitel-2-Zeile
+     kollidieren (`titelKurz` wird überschrieben), kein Fehler, aber falsches Ergebnis. Offene Frage
+     fuer spaeter: braucht es eine dokumentierte/erzwungene Unterkapitel-Ebene, oder reicht "bewusst
+     nicht modelliert, schreibagent entscheidet frei" als Design — und falls Ersteres, muss die
+     GUI-Tabellen-Parsing-Kollision zuerst behoben werden. **Erneut auf Nutzer-Wunsch ausgelassen**
+     (dritte UND vierte Sitzung, 2026-07-20) — diesmal mit einer konkreten UI-Idee des Nutzers fuer
+     spaeter: Unterkapitel im Cockpit einklappbar zeigen (aus den bereits geschriebenen `##`/`###`-
+     Ueberschriften der Kapiteldateien gelesen, kein neues Agenten-/Template-Konzept noetig) und am
+     Oberkapitel anzeigen, wie viele Unterkapitel "fertig" sind — Fertigkeitsstatus pro Unterkapitel
+     gibt es serverseitig aber noch nirgends, muesste zuerst definiert werden (was heisst "ein
+     Unterkapitel ist fertig"? Es gibt keine Claim-/Review-Granularitaet unterhalb des Kapitels).
+
+     **ERLEDIGT (2026-07-20, fünfte Sitzung):** entschieden und gebaut. „fertig" = „hat Text unter
+     der Überschrift" (Variante B, bewusst als „mit Text" beschriftet statt „fertig", um die fehlende
+     TOR-4-Granularität nicht zu überzeichnen), Unterkapitel aus den `##`/`###`-Überschriften gelesen
+     (kein neues Konzept), Tabellen-Parsing-Kollision per Guard abgesichert, adversariell nachgeprüft
+     und end-to-end im Browser verifiziert. Details siehe Abschnitt 2, „Update (2026-07-20, fünfte
+     Sitzung …)".
 
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT
@@ -185,6 +487,28 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
 - **Arbeit ist reiner Fließtext** — Abbildungen/Anhang unkritisch.
 - **Echten `/kapitel`-Lauf verifizieren: ja** — offen.
 - Live-Ansicht-Ebene: **nach eigenem Ansehen entscheiden** — offen.
+- **Keine Gedankenstriche („—") im sichtbaren UI-Text** — Nutzer-Vorgabe, umgesetzt; in der vierten
+  Sitzung auf agentengenerierte Dokumentinhalte (Kapiteltext, Live-Verlauf) ausgeweitet, s. Abschnitt 2.
+- **Listen-/Widget-Zeilen (Einrichtung, Kapitel) brauchen konsistente Breite/Symmetrie** —
+  Nutzer-Feedback, für Einrichtung + Kapitel-Knöpfe umgesetzt; gilt als Leitlinie für künftige
+  ähnliche Widgets.
+- **Nächste Sitzung: echten Durchlauf anhand eines realen Beispiels durchspielen** — offen.
+- **Live-Verlauf-Zeilen: leichtgewichtig gerendert statt eigener HUD-Bau** — Nutzer-Entscheidung
+  (2026-07-20, dritte Sitzung): `escapeHtml`/`inline` aus `render-markdown.mjs` wiederverwenden statt
+  eine eigene HUD-Darstellung zu bauen, umgesetzt.
+- **Token-Statistik: echte sitzungsübergreifende Historie statt nur aktueller Sitzung** —
+  Nutzer-Entscheidung (2026-07-20, dritte Sitzung), umgesetzt (`token-historie.mjs`, ein Eintrag pro
+  abgeschlossenem Lauf).
+- **Gliederungstiefe (1.1, 1.1.1): Variante B („fertig = hat Text") + Tabellen-Guard, als reine
+  Anzeige umgesetzt** — Nutzer-Entscheidung (2026-07-20, fünfte Sitzung), gebaut, adversariell
+  nachgeprüft und im Browser verifiziert. Löst die zuvor (dritte/vierte Sitzung) ausgelassene
+  Design-Frage ab; siehe Abschnitt 6, Punkt 8 und Abschnitt 2.
+- **Automatische Quellen-Vorschläge: nur OpenAlex, kein SerpApi** — Nutzer-Entscheidung
+  (2026-07-20, vierte Sitzung): SerpApi (Google-Scholar-Ergebnisse über einen kostenpflichtigen
+  Drittanbieter) wurde nach Recherche und Kosten-/Aufwandsabwägung vorerst nicht integriert; OpenAlex
+  (kostenlos, kein Key) umgesetzt.
+- **CSL-Automatik nach `/vorgaben`: ja, mit manuellem Override** — Nutzer-Entscheidung
+  (2026-07-20, vierte Sitzung), umgesetzt (überschreibt nie eine bereits vorhandene `stil.csl`).
 
 ---
 
@@ -236,8 +560,16 @@ statt Final-Check; kein CLI für Laien.
 
 ## 10. Branch-Lage
 
-- `gui-cockpit` — die komplette GUI (enthält den Hook-Fix). **Hier liegt die Arbeit.** Der aktuelle
-  Diff (Engine-Fixes, Security-Härtung inkl. Anti-Clickjacking, Doku, package-lock/linkedom) bildet
-  den nächsten Commit auf diesem Branch.
+- `gui-cockpit` — die komplette GUI (enthält den Hook-Fix). **Hier liegt die Arbeit.** Diese
+  Release-Runde (B-1/B-2/B-3-Fixes + die adversariale Multi-Agent-Verifikation samt Folgefixes:
+  Wächter-Signatur, `abbrechen()`-Race, Zombie-Lauf-Lücke, PDF-Sidecar-Robustheit,
+  `GUI_EXTRA_ORIGIN`-Normalisierung, Doku) wurde selektiv von `test/thesis-xai-lauf` hierher übernommen
+  — die dortigen Thesis-Inhalte (`projekt/`-Artefakte, Kapitel-Reviews, `decisions.md`) bewusst NICHT,
+  die gehören nicht in den Feature-Branch. Die einzige Ausnahme ist `gui/TESTLAUF-BEFUNDE.md`, das
+  bewusst auf `test/thesis-xai-lauf` bleibt (es ist der Testlauf-Log, kein Cockpit-Dokument) — Details
+  zum Live-Beweis dort nachlesen.
+- `test/thesis-xai-lauf` — von `gui-cockpit` abgezweigt; **die Quelle dieser Runde** und zugleich der
+  reale End-to-End-Beweis (echter Thesis-Testlauf, echte Live-Läufe gegen genau diesen Fixstand).
+  Enthält zusätzlich die kompletten Thesis-Artefakte in `projekt/`.
 - `fix/hook-pfad-zaun` — nur der Sicherheits-Bugfix am Hook, weiterhin **nicht** in `main` gemerged.
-- `main` — unverändert.
+- `main` — unverändert, kein `gui/`-Ordner.

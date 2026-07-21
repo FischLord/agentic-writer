@@ -29,6 +29,10 @@ import * as runs from './runs.mjs'
 import * as A from './aktionen.mjs'
 import { engine } from './engine.mjs'
 import * as lock from './lock.mjs'
+import { leseVerlauf } from './verlauf-persistenz.mjs'
+import * as CSL from './csl-repo.mjs'
+import { leseHistorie } from './token-historie.mjs'
+import { sucheQuellenVorschlaege } from './openalex.mjs'
 
 // Sperre, Aufraeumen und das eigentliche server.listen() passieren erst in starteServer() am
 // Dateiende — und nur, wenn diese Datei direkt gestartet wird (npm start). Beim Import aus einem
@@ -49,11 +53,35 @@ engine.on('ereignis', async (runId, ev) => {
   broadcast({ kanal: 'lauf', runId, ...ev })
   // Bei relevanten Aenderungen den Projektzustand nachschieben, damit das Cockpit aktuell bleibt.
   if (['ende', 'tor', 'lauf_ende', 'abgebrochen'].includes(ev.art)) {
+    if (ev.art === 'lauf_ende' && ev.zustand !== 'FEHLER') {
+      await versucheCslAutomatik(runId).catch(() => {})
+    }
     try {
       broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
     } catch {}
   }
 })
+
+/**
+ * Nutzer-Wunsch: nach einem erfolgreich abgeschlossenen /vorgaben-Lauf soll build/stil.csl
+ * automatisch befuellt werden, wenn vorgaben.md eindeutig einen CSL-Stil nennt -- manuelles Aendern
+ * (Suchen-Knopf, Upload) bleibt jederzeit moeglich, s. renderSetup(). Best effort und konservativ:
+ * eine bereits vorhandene stil.csl (manuell gewaehlt oder eine fruehere Automatik) wird NIE
+ * ueberschrieben, ein nicht eindeutiger/fehlender Treffer im lokalen CSL-Styles-Index bleibt einfach
+ * unautomatisiert (kein CSL_STYLES_REPO auf dieser Maschine ist der Normalfall, s. csl-repo.mjs).
+ */
+async function versucheCslAutomatik(runId) {
+  const run = await runs.findRun(runId)
+  if (!run || run.art !== 'vorgaben') return
+  const alles = await P.readAll()
+  if (alles.setup.csl) return
+  if (!alles.cslEmpfehlung) return
+  try {
+    await CSL.uebernehmeCslStil(alles.cslEmpfehlung, PATHS.csl)
+  } catch {
+    // kein eindeutiger Treffer im lokalen Index -- keine Automatik, Nutzer sucht/laedt manuell.
+  }
+}
 
 async function zustandKompakt() {
   const alles = await P.readAll()
@@ -235,6 +263,39 @@ async function api(req, res, url) {
     }
   }
 
+  if (req.method === 'GET' && p === '/api/verlauf') {
+    // Liest den auf die Platte mitgeschriebenen Verlauf eines (auch laengst beendeten) Laufs
+    // zurueck -- Haertung gegen Server-Neustart mitten in einem Lauf (der In-Memory-Puffer in
+    // engine.mjs ist dann weg). Unbekannte/nie geschriebene runId liefert einfach eine leere Liste.
+    const runId = url.searchParams.get('runId') || ''
+    return sendJson(res, 200, { ereignisse: await leseVerlauf(runId) })
+  }
+
+  if (req.method === 'GET' && p === '/api/quellen-vorschlaege') {
+    const q = url.searchParams.get('q') || ''
+    return sendJson(res, 200, { treffer: await sucheQuellenVorschlaege(q) })
+  }
+
+  if (req.method === 'GET' && p === '/api/token-historie') {
+    return sendJson(res, 200, { eintraege: await leseHistorie() })
+  }
+
+  if (req.method === 'GET' && p === '/api/csl-suche') {
+    const q = url.searchParams.get('q') || ''
+    return sendJson(res, 200, { treffer: await CSL.sucheCslStile(q) })
+  }
+
+  if (req.method === 'POST' && p === '/api/csl-uebernehmen') {
+    const { dateiname } = await leseBody(req)
+    try {
+      await CSL.uebernehmeCslStil(dateiname, PATHS.csl)
+      broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
+      return sendJson(res, 200, { ok: true })
+    } catch (e) {
+      return sendJson(res, 400, { fehler: String(e?.message || e) })
+    }
+  }
+
   if (req.method === 'GET' && p === '/api/argumentationsplan') {
     const nummer = url.searchParams.get('nummer')
     try {
@@ -299,9 +360,11 @@ async function aktion(res, body) {
     let run
     switch (was) {
       case 'vorgaben': run = await A.starteVorgaben(); break
+      case 'vorgaben-klaeren': run = await A.starteVorgabenKlaerung(body.frage || '', body.antwort || ''); break
       case 'stilprofil': run = await A.starteStilprofil(); break
       case 'forschungsfrage': run = await A.starteForschungsfrage(body.thema || ''); break
       case 'gliederung': run = await A.starteGliederung(); break
+      case 'rechercheplan': run = await A.starteRechercheplan(); break
       case 'scan-quellen': run = await A.starteScanQuellen(); break
       case 'pruefe-quellen': run = await A.startePruefeQuellen(); break
       case 'kapitel': run = await A.starteKapitel(body.nummer); break
@@ -334,7 +397,9 @@ function upload(req, res, url) {
     return sendJson(res, 400, { fehler: 'Upload erwartet multipart/form-data.' })
   }
 
-  const gespeichert = []
+  const gespeichert = [] // repo-relative Pfade, fuer die Erfolgsantwort
+  const geschriebenAbs = [] // dieselben Dateien als Absolutpfad, fuer den Rollback bei Fehler
+  const zielPfade = new Set() // bereits in diesem Batch vergebene Zielpfade (Kollisions-Schutz)
   const schreibvorgaenge = [] // je Datei ein Promise, dessen Ende wir vor der Antwort abwarten
   let fehler = null
   let beantwortet = false
@@ -343,6 +408,10 @@ function upload(req, res, url) {
     beantwortet = true
     sendJson(res, code, obj)
   }
+  // Ein Mehrfach-Upload ist alles-oder-nichts: schlaegt eine Datei im Batch fehl, waeren bereits
+  // geschriebene Dateien sonst still auf der Platte, obwohl der Client "fehlgeschlagen" meldet.
+  const rollback = () =>
+    Promise.all(geschriebenAbs.map((abs) => fsp.rm(abs, { force: true }).catch(() => {})))
 
   bb.on('file', (_name, stream, info) => {
     const ext = path.extname(info.filename || '').toLowerCase()
@@ -367,6 +436,14 @@ function upload(req, res, url) {
       stream.resume()
       return
     }
+    // Zwei Teile desselben Batches auf denselben Zielpfad wuerden mit zwei unabhaengigen
+    // createWriteStream um dieselbe Datei wettlaufen und sie still gegenseitig ueberschreiben.
+    if (zielPfade.has(zielAbs)) {
+      fehler = `Mehrere ausgewaehlte Dateien heissen "${zielName}" — bitte eindeutige Dateinamen verwenden.`
+      stream.resume()
+      return
+    }
+    zielPfade.add(zielAbs)
     fs.mkdirSync(conf.dir, { recursive: true })
     const out = fs.createWriteStream(ziel)
     // Ein Schreibvorgang: auf sein Ende (Flush) warten, damit wir nie Erfolg melden, bevor die Datei
@@ -386,6 +463,7 @@ function upload(req, res, url) {
         )
       }
       gespeichert.push(P.rel(ziel))
+      geschriebenAbs.push(ziel)
     })()
     schreibvorgaenge.push(vorgang)
   })
@@ -394,9 +472,13 @@ function upload(req, res, url) {
     try {
       await Promise.all(schreibvorgaenge)
     } catch (e) {
+      await rollback()
       return antworte(400, { fehler: String(e?.message || e) })
     }
-    if (fehler) return antworte(400, { fehler })
+    if (fehler) {
+      await rollback()
+      return antworte(400, { fehler })
+    }
     broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
     antworte(200, { ok: true, gespeichert })
   })

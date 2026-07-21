@@ -31,13 +31,22 @@ const repo = path.join(tmp, 'repo')
 process.env.GUI_STATE_DIR = path.join(tmp, 'state')
 process.env.AGENTIC_WRITER_REPO = repo
 process.env.GUI_MAX_UPLOAD = '2000' // 2 KB: der Limit-Pfad ist ohne 100-MB-Datei testbar
+// Eigener, isolierter CSL-Stil-Index statt des echten (evtl. auf dieser Maschine geklonten)
+// citation-style-language/styles-Ordners -- die Route-Tests sollen unabhaengig vom Host lauffaehig
+// und deterministisch sein.
+const cslOrdner = path.join(tmp, 'csl-styles')
+process.env.CSL_STYLES_REPO = cslOrdner
 
 fs.mkdirSync(path.join(repo, 'projekt'), { recursive: true })
 fs.mkdirSync(process.env.GUI_STATE_DIR, { recursive: true })
+fs.mkdirSync(cslOrdner, { recursive: true })
+fs.writeFileSync(path.join(cslOrdner, 'apa.csl'), '<style><info><title>APA Style 7th edition</title></info></style>', 'utf8')
 
 const config = await import('./config.mjs')
 const { istErlaubteHerkunft, erlaubteOrigins, istUnterhalb, istReserviertesZiel, PORT } = config
 const { erstelleServer, leseBody, warneBeiApiKey } = await import('./index.mjs')
+const { engine } = await import('./engine.mjs')
+const runs = await import('./runs.mjs')
 
 // ---------------------------------------------------------------- reine Helfer (Unit)
 
@@ -238,6 +247,39 @@ test('Upload namens status.md als leitfaden ueberschreibt die echte status.md NI
   assert.equal(fs.readFileSync(echt, 'utf8'), 'ECHTER STATUS — nicht anfassen')
 })
 
+test('Mehrfach-Leitfaden-Upload mit zwei gleichnamigen Dateien: kein stiller Schreib-Race, sauberer Fehler', async () => {
+  // Vorher: zwei unabhaengige createWriteStream auf denselben Zielpfad liefen um dieselbe Datei
+  // wettlaufen und ueberschrieben sich still (200 ok, verstuemmelter/falscher Inhalt).
+  const fd = new FormData()
+  fd.append('datei', new Blob(['A'.repeat(500)]), 'Leitfaden.pdf')
+  fd.append('datei', new Blob(['B'.repeat(500)]), 'Leitfaden.pdf')
+  const r = await fetch(`${basis}/api/upload?kind=leitfaden`, {
+    method: 'POST',
+    headers: { origin: eigenerOrigin },
+    body: fd,
+  })
+  assert.equal(r.status, 400)
+  const j = await r.json()
+  assert.match(j.fehler, /Leitfaden\.pdf/)
+  // Keine der beiden Versionen darf undokumentiert auf der Platte liegen.
+  assert.equal(fs.existsSync(path.join(repo, 'projekt', 'Leitfaden.pdf')), false)
+})
+
+test('Mehrfach-Upload mit einer ungueltigen Datei im Batch: gueltige Dateien werden NICHT trotzdem behalten', async () => {
+  // Vorher: die gueltige Datei wurde bereits auf die Platte geschrieben, bevor die 400-Antwort mit
+  // "fehlgeschlagen" kam -- der Client meldete einen Totalausfall, obwohl schon etwas gespeichert war.
+  const fd = new FormData()
+  fd.append('datei', new Blob(['# Leitfaden A']), 'hochschule-a.md')
+  fd.append('datei', new Blob(['nicht erlaubt']), 'bild.png')
+  const r = await fetch(`${basis}/api/upload?kind=leitfaden`, {
+    method: 'POST',
+    headers: { origin: eigenerOrigin },
+    body: fd,
+  })
+  assert.equal(r.status, 400)
+  assert.equal(fs.existsSync(path.join(repo, 'projekt', 'hochschule-a.md')), false)
+})
+
 test('WebSocket-Handshake mit fremdem Origin wird abgewiesen', async () => {
   const ws = new WebSocket(`${wsBasis}/ws`, { origin: 'http://evil.example' })
   const ergebnis = await new Promise((res) => {
@@ -341,4 +383,135 @@ test('OPTIONS-Preflight wird NICHT CORS-freundlich beantwortet (403, keine ACAO-
   assert.equal(r.status, 403)
   assert.equal(r.headers.get('access-control-allow-origin'), null)
   assert.equal(r.headers.get('access-control-allow-methods'), null)
+})
+
+// ---------------------------------------------------------------- /api/verlauf (Neustart-Haertung)
+
+test('GET /api/verlauf: unbekannte runId liefert leere Liste, kein Fehler', async () => {
+  const r = await fetch(`${basis}/api/verlauf?runId=run_gibtsnicht`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.deepEqual(j.ereignisse, [])
+})
+
+test('GET /api/verlauf mit fremdem Host -> 403 (auch diese Leseroute ist gezaeunt)', async () => {
+  const r = await rohAnfrage({ pfad: '/api/verlauf?runId=egal', headers: { host: 'evil.example' } })
+  assert.equal(r.status, 403)
+})
+
+// ---------------------------------------------------------------- Token-Historie
+
+test('GET /api/token-historie: leere Historie liefert leere Liste, kein Fehler', async () => {
+  const r = await fetch(`${basis}/api/token-historie`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.deepEqual(j.eintraege, [])
+})
+
+test('GET /api/token-historie mit fremdem Host -> 403 (auch diese Leseroute ist gezaeunt)', async () => {
+  const r = await rohAnfrage({ pfad: '/api/token-historie', headers: { host: 'evil.example' } })
+  assert.equal(r.status, 403)
+})
+
+// ---------------------------------------------------------------- Quellen-Vorschläge (OpenAlex)
+
+test('GET /api/quellen-vorschlaege: leerer Suchtext liefert leere Liste', async () => {
+  const r = await fetch(`${basis}/api/quellen-vorschlaege?q=`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.deepEqual(j.treffer, [])
+})
+
+test('GET /api/quellen-vorschlaege gibt aufbereitete Treffer der (gemockten) OpenAlex-Antwort zurueck', async () => {
+  const urspruenglichesFetch = global.fetch
+  // NUR den ausgehenden Aufruf an OpenAlex mocken -- fetch ist ein einziges globales Objekt, auch
+  // der eigene Testaufruf gegen den lokalen Server laeuft darueber und muss unangetastet bleiben.
+  global.fetch = async (url, ...rest) => {
+    if (String(url).includes('api.openalex.org')) {
+      return { ok: true, json: async () => ({ results: [{ title: 'Testtreffer', publication_year: 2021 }] }) }
+    }
+    return urspruenglichesFetch(url, ...rest)
+  }
+  try {
+    const r = await fetch(`${basis}/api/quellen-vorschlaege?q=Klassenrat`, { headers: { origin: eigenerOrigin } })
+    assert.equal(r.status, 200)
+    const j = await r.json()
+    assert.equal(j.treffer.length, 1)
+    assert.equal(j.treffer[0].titel, 'Testtreffer')
+    assert.equal(j.treffer[0].jahr, 2021)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('GET /api/quellen-vorschlaege mit fremdem Host -> 403 (auch diese Leseroute ist gezaeunt)', async () => {
+  const r = await rohAnfrage({ pfad: '/api/quellen-vorschlaege?q=egal', headers: { host: 'evil.example' } })
+  assert.equal(r.status, 403)
+})
+
+// ---------------------------------------------------------------- CSL-Stil suchen/uebernehmen
+
+test('GET /api/csl-suche findet die Fixture-Datei ueber den Titel', async () => {
+  const r = await fetch(`${basis}/api/csl-suche?q=APA`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.equal(j.treffer.length, 1)
+  assert.equal(j.treffer[0].dateiname, 'apa.csl')
+})
+
+test('POST /api/csl-uebernehmen kopiert die Datei nach projekt/build/stil.csl', async () => {
+  const r = await fetch(`${basis}/api/csl-uebernehmen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ dateiname: 'apa.csl' }),
+  })
+  assert.equal(r.status, 200)
+  assert.ok(fs.existsSync(path.join(repo, 'projekt', 'build', 'stil.csl')))
+})
+
+test('POST /api/csl-uebernehmen mit unbekanntem Dateinamen -> 400, kein Pfad-Ausbruch', async () => {
+  const r = await fetch(`${basis}/api/csl-uebernehmen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ dateiname: '../../../etc/passwd' }),
+  })
+  assert.equal(r.status, 400)
+})
+
+// ---------------------------------------------------------------- CSL-Automatik nach /vorgaben
+
+const stilPfad = path.join(repo, 'projekt', 'build', 'stil.csl')
+
+test('CSL-Automatik: erfolgreicher vorgaben-Lauf mit eindeutiger Empfehlung befuellt stil.csl automatisch', async () => {
+  fs.rmSync(stilPfad, { force: true })
+  fs.writeFileSync(
+    path.join(repo, 'projekt', 'vorgaben.md'),
+    `# vorgaben.md\n\n## Zitation\n\n- Zitiersystem: **APA 7**.\n- Gewählte CSL-Datei: \`apa.csl\`\n\n## Umfang\n\n- Gesamtumfang: 30 Seiten Fliesstext, genug Substanz fuer istAusgefuellt().\n`,
+    'utf8',
+  )
+  const run = await runs.erstelleRun({ art: 'vorgaben', titel: 'Hochschul-Vorgaben einlesen' })
+  engine.emit('ereignis', run.id, { art: 'lauf_ende', zustand: 'FERTIG' })
+  await new Promise((r) => setTimeout(r, 50)) // Listener ist async
+
+  assert.ok(fs.existsSync(stilPfad), 'stil.csl muss automatisch angelegt werden')
+  assert.equal(fs.readFileSync(stilPfad, 'utf8'), fs.readFileSync(path.join(cslOrdner, 'apa.csl'), 'utf8'))
+})
+
+test('CSL-Automatik: eine bereits vorhandene stil.csl wird nie ueberschrieben', async () => {
+  fs.mkdirSync(path.dirname(stilPfad), { recursive: true })
+  fs.writeFileSync(stilPfad, 'MANUELL GEWAEHLTER INHALT', 'utf8')
+  const run = await runs.erstelleRun({ art: 'vorgaben', titel: 'x' })
+  engine.emit('ereignis', run.id, { art: 'lauf_ende', zustand: 'FERTIG' })
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.equal(fs.readFileSync(stilPfad, 'utf8'), 'MANUELL GEWAEHLTER INHALT')
+})
+
+test('CSL-Automatik: laeuft nur fuer art:"vorgaben", nicht fuer andere Lauf-Arten', async () => {
+  fs.rmSync(stilPfad, { force: true })
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'x', kapitel: 1 })
+  engine.emit('ereignis', run.id, { art: 'lauf_ende', zustand: 'FERTIG' })
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.equal(fs.existsSync(stilPfad), false)
 })

@@ -174,12 +174,79 @@ function checkboxen(block) {
 }
 
 /** Markdown-Auszeichnung entfernen, damit die Oberflaeche Klartext zeigt. */
-function klartext(s) {
+export function klartext(s) {
   return s
     .replace(/\*\*/g, '')
     .replace(/`/g, '')
     .replace(/^_+|_+$/g, '')
     .trim()
+}
+
+// ---------------------------------------------------------------- OFFEN-Markierungen
+
+/**
+ * Gruppiert ein Markdown-Dokument in Listenbloecke: eine Zeile, die bei Spalte 0 mit "- " beginnt,
+ * plus alle nachfolgenden eingerueckten/leeren Zeilen (Unterpunkte, Zeilenumbrueche derselben
+ * Aussage), bis der naechste Top-Level-Bindestrich oder eine nicht eingerueckte Zeile (Ueberschrift,
+ * Zitatblock) den Block beendet. So bleibt ein mehrzeiliger Listenpunkt EINE Einheit statt an jedem
+ * Zeilenumbruch zu zerreissen (ein simples Split an Leerzeilen versagt hier: vorgaben.md reiht seine
+ * Listenpunkte ohne Leerzeile aneinander).
+ */
+function listenbloecke(md) {
+  const bloecke = []
+  let aktuell = null
+  for (const zeile of md.split('\n')) {
+    if (/^- /.test(zeile)) {
+      if (aktuell) bloecke.push(aktuell)
+      aktuell = [zeile]
+    } else if (aktuell && (zeile.startsWith(' ') || zeile.trim() === '')) {
+      aktuell.push(zeile)
+    } else {
+      if (aktuell) bloecke.push(aktuell)
+      aktuell = null
+    }
+  }
+  if (aktuell) bloecke.push(aktuell)
+  return bloecke.map((b) => b.join('\n'))
+}
+
+const OFFEN_MARKER_RE = /\*\*OFFEN\b[^*\n]*\*\*/i
+
+/**
+ * Findet vom Menschen zu entscheidende Punkte, die in einem generierten Dokument als
+ * "**OFFEN ...**" markiert sind — die Konvention, die /vorgaben fuer Luecken nutzt, die der
+ * Leitfaden nicht regelt (siehe CLAUDE.md, Zitations-Gesetz). Bewusst nicht an eine bestimmte
+ * Formulierung gebunden (nur an das fette "OFFEN"), damit es unabhaengig vom konkreten Wortlaut
+ * einer Hochschule bleibt (Portabilitaet, Grundgesetz 7). Ohne diese Sichtbarkeit blieben offene
+ * Rueckfragen im Dokument fuer eine Laiin unsichtbar, ausser sie liest die Datei selbst.
+ */
+export function findeOffenePunkte(md) {
+  if (!md) return []
+  const out = []
+  for (const block of listenbloecke(md)) {
+    if (!OFFEN_MARKER_RE.test(block)) continue
+    const einzeilig = block
+      .split('\n')
+      .map((z) => z.trim())
+      .join(' ')
+      .replace(/^-\s*/, '')
+      .replace(/\s{2,}/g, ' ')
+    let text = klartext(einzeilig)
+    if (text.length > 300) text = text.slice(0, 297).trim() + '…'
+    if (text) out.push(text)
+  }
+  return out
+}
+
+/**
+ * Erste in vorgaben.md genannte .csl-Dateibezeichnung — /vorgaben nennt die empfohlene CSL-Datei
+ * vor etwaigen Alternativen (siehe SKILL.md). Nur ein Vorschlag fuers Setup-Checklisten-Feld, keine
+ * Bindung: die eigentliche Wahl bleibt ein offener Punkt (siehe findeOffenePunkte).
+ */
+export function findeCslEmpfehlung(md) {
+  if (!md) return null
+  const m = /([\w-]+\.csl)\b/i.exec(md || '')
+  return m ? m[1] : null
 }
 
 /**
@@ -344,6 +411,69 @@ const ANKER_RE = /<!--\s*claim:\s*([^>]*?)\s*-->/g
 const ZITAT_RE = /\[@([^\]\s,;]+)/g
 
 /**
+ * Unterkapitel eines geschriebenen Kapitels aus seinen ##/###-Ueberschriften — reine Funktion,
+ * damit ohne Dateisystem testbar (wie parseCsv/leseUrteil).
+ *
+ * Das System modelliert Unterkapitel bewusst NICHT als eigenes Konzept (kein Agent/Template/Register
+ * unterhalb der Kapitelebene, siehe CLAUDE.md und STATUS Abschnitt 6, Punkt 8). Diese Funktion LIEST
+ * nur, was der schreibagent ohnehin als Gliederung in den Kapiteltext geschrieben hat — fuer eine
+ * reine Anzeige, kein neues Konzept.
+ *
+ * `hatText` (= das vom Nutzer gewaehlte "fertig"-Signal, Variante B: "hat schon Text unter der
+ * Ueberschrift"): es steht Prosa DIREKT unter der Ueberschrift, bis zur naechsten Ueberschrift
+ * beliebiger Ebene. Ein reiner Container (## mit nur ###-Kindern, ohne eigene Einleitung) hat damit
+ * selbst 0 Woerter — bewusst so, "Text unter der Ueberschrift" meint genau die Stelle unter DIESER
+ * Ueberschrift, nicht den Teilbaum. Claim-Anker (<!-- claim: ... -->) und andere HTML-Kommentare
+ * zaehlen nicht als Text (sonst waere eine reine Anker-Zeile faelschlich "fertig").
+ *
+ * `ebene` = Zahl der Rauten (## -> 2, ### -> 3, …). Die Ebene-1-Ueberschrift (# Kapiteltitel) ist KEIN
+ * Unterkapitel und wird uebersprungen. Die Verschachtelung im Client richtet sich nach `ebene`, nicht
+ * nach einer evtl. fehlenden Nummer — der schreibagent nummeriert Unterkapitel nicht zwingend.
+ *
+ * Gleichklang mit render-markdown.mjs (der Leseansicht): beide trimmen die Zeile vor der
+ * Heading-Erkennung, damit eine leicht eingerueckte Ueberschrift hier nicht als Prosa durchrutscht,
+ * waehrend die Leseansicht sie als Ueberschrift zeigt. Einzige bewusste, dort wie hier geltende
+ * Grenze: Code-Fences werden nicht verfolgt — bei einer reinen Fliesstext-Literaturarbeit gibt es
+ * keine `#`-Zeilen in Code-Bloecken.
+ */
+export function parseUnterkapitel(text) {
+  const zeilen = (text || '').split('\n')
+  const roh = []
+  let aktuell = null
+  for (const z of zeilen) {
+    // Vor der Erkennung trimmen — genau wie render-markdown.mjs. Sonst rutscht eine leicht
+    // eingerueckte Ueberschrift (CommonMark erlaubt fuehrende Leerzeichen) am ^#-Anker vorbei und
+    // wuerde faelschlich als Prosa des Elternkapitels mitgezaehlt.
+    const h = /^(#{1,4})\s+(.+?)\s*$/.exec(z.trim())
+    if (h) {
+      if (aktuell) roh.push(aktuell)
+      const ebene = h[1].length
+      // Ebene 1 (Kapiteltitel) ist kein Unterkapitel: aktuelles beenden, nichts Neues oeffnen.
+      aktuell = ebene === 1 ? null : { ebene, kopf: h[2], koerper: [] }
+      continue
+    }
+    if (aktuell) aktuell.koerper.push(z)
+  }
+  if (aktuell) roh.push(aktuell)
+  return roh.map((u) => {
+    // HTML-Kommentare (u.a. Claim-Anker) vor dem Zaehlen entfernen — sie sind kein sichtbarer Text.
+    const koerperText = u.koerper.join('\n').replace(/<!--[\s\S]*?-->/g, ' ')
+    const woerter = koerperText.split(/\s+/).filter(Boolean).length
+    // Fuehrende Gliederungsnummer (2.1, 2.3.1) abtrennen; der Titel danach ist optional, damit eine
+    // reine Nummern-Ueberschrift ("## 2.1" ohne Titeltext) konsistent nummer="2.1"/titel="" liefert
+    // statt die Nummer faelschlich in den Titel zu schieben. Fehlt die Nummer ganz, bleibt nummer null.
+    const m = /^(\d+(?:\.\d+)*)(?:\s+(.*))?$/.exec(u.kopf)
+    return {
+      nummer: m ? m[1] : null,
+      titel: klartext(m ? m[2] || '' : u.kopf),
+      ebene: u.ebene,
+      woerter,
+      hatText: woerter > 0,
+    }
+  })
+}
+
+/**
  * Kapitel aus dem Dateisystem — was wirklich geschrieben ist, nicht was die Tabelle behauptet.
  * Zaehlt zugleich Claim-Anker und Zitierschluessel im Text: Beides sind die Bruecken zwischen
  * Text und Beleg, und ihre Zahl sagt dem Menschen mehr ueber den Stand als ein Haken.
@@ -375,6 +505,7 @@ export async function readKapitel() {
       woerter: text.split(/\s+/).filter(Boolean).length,
       anker: [...anker],
       zitate: [...zitate],
+      unterkapitel: parseUnterkapitel(text),
       ...(await statOf(p)),
     })
   }
@@ -417,23 +548,87 @@ export async function readKapitelAnsicht(nummer) {
   }
 }
 
-/** Kapitelueberschriften aus der freigegebenen Gliederung — die Soll-Struktur. */
+/**
+ * Kurzer Arbeitstitel je Kapitel aus der "Kapitelstruktur"-Tabelle (Spalte "Kapitel
+ * (Arbeitstitel)"), keyed nach Nr. — ergaenzt den langen Roter-Faden-Satz (unten) um einen
+ * kurzen, listentauglichen Namen (Befund 5, Frontend-Review: der volle Satz brach in Sidebar,
+ * TOR-Liste und zwei Dialogtiteln auf 1-2 Zeichen ab). Liefert eine Map statt eines Arrays, damit
+ * readGliederung() beide Quellen unabhaengig voneinander parsen und zusammenfuehren kann — die
+ * Argumentationslinie bleibt die massgebliche Kapitelliste (Nummerierung, Filter), diese Tabelle
+ * liefert nur den kurzen Namen dazu.
+ */
+export function leseKapitelstrukturArbeitstitel(md) {
+  const block = abschnitt(md, 'Kapitelstruktur')
+  const out = new Map()
+  if (!block) return out
+  const zeilen = block
+    .split('\n')
+    .map((z) => z.trim())
+    .filter((z) => z.startsWith('|'))
+  for (const z of zeilen.slice(2)) {
+    // Kopf- und Trennzeile ueberspringen
+    const zellen = z.split('|').slice(1, -1).map((c) => c.trim())
+    if (zellen.length < 2) continue
+    // Guard gegen stille Kollision: eine "2.1"-Zeile (Unterkapitel) in DIESER Tabelle wuerde von
+    // /^\d+/ als Nr. 2 geparst und wuerde den titelKurz von Kapitel 2 stumm ueberschreiben (kein
+    // Fehler, falsches Ergebnis). Unterkapitel gehoeren nicht in die Kapitelstruktur-Tabelle —
+    // gepunktete Nummern hier ueberspringen statt falsch zuzuordnen. (Unterkapitel liest das
+    // Cockpit aus den ##/###-Ueberschriften der Kapiteldateien, siehe parseUnterkapitel.)
+    const mNr = /^(\d+)(\.\d+)?/.exec(zellen[0])
+    if (!mNr || mNr[2]) continue
+    const nr = Number(mNr[1])
+    if (!Number.isFinite(nr)) continue
+    const titelKurz = klartext(zellen[1])
+    // Unausgefuellte Vorlagen-Zelle ("`TBD`") -> kein Arbeitstitel, nie den rohen String zeigen.
+    if (!titelKurz || /^TBD$/i.test(titelKurz)) continue
+    out.set(nr, titelKurz)
+  }
+  return out
+}
+
+/**
+ * Kapitelueberschriften aus der freigegebenen Gliederung — die Soll-Struktur.
+ *
+ * Liest bewusst die "Argumentationslinie" (ein Satz pro Kapitel, die Funktion im roten Faden) statt
+ * der Kapitelstruktur-Tabelle für die Kapitelliste selbst: das ist als Untertitel informativer als
+ * ein blosser Arbeitstitel ("Wer Post-hoc-Erklaerbarkeit ordnen und bewerten will, muss zuerst die
+ * Begriffe klaeren…" statt nur "Grundlagen"). Auf genau diesen Abschnitt begrenzt (nicht das ganze
+ * Dokument durchsucht) — sonst matcht die Nummerierungs-Regex jede zufaellige nummerierte Zeile
+ * anderswo im Dokument mit. Der kurze Arbeitstitel aus der Kapitelstruktur-Tabelle wird zusaetzlich
+ * als `titelKurz` angehaengt (Befund 5) — die Oberflaeche nutzt ihn als primaere Bezeichnung und
+ * zeigt den Roter-Faden-Satz nur noch als Untertext/Tooltip.
+ */
 export async function readGliederung() {
   const md = await readText(PATHS.gliederung)
   if (md === null) return { vorhanden: false, kapitel: [], raw: null }
+  const block = abschnitt(md, 'Argumentationslinie (roter Faden in einem Satz pro Kapitel)')
   const kapitel = []
-  const re = /^\s*(?:[-*]\s+)?(?:\*\*)?(\d+(?:\.\d+)?)[.)]?\s+([^\n*|]+?)(?:\*\*)?\s*$/gm
-  let m
-  while ((m = re.exec(md))) {
-    const nr = m[1]
-    if (nr.includes('.')) continue // Unterkapitel: fuer den Ueberblick zu fein
-    kapitel.push({ nummer: Number(nr), titel: m[2].trim() })
+  if (block) {
+    // Titel-Erfassungsgruppe erlaubt Sternchen (Inline-Fettung/-Kursivierung) im Titeltext selbst
+    // statt ihn komplett abzulehnen — vorher liess "1. **Grundlagen** — Wer …" (ein voellig
+    // natuerlicher Schreibstil) die ganze Kapitel-Erkennung leer laufen (Befund 7, Frontend-Review).
+    // klartext() entfernt die Sternchen anschliessend wie gehabt. "|" bleibt ausgeschlossen, damit
+    // Tabellenzeilen der Kapitelstruktur weiterhin nicht als Kapitel-Zeilen missverstanden werden.
+    const re = /^\s*(?:[-*]\s+)?(?:\*\*)?(\d+(?:\.\d+)?)[.)]?\s+([^\n|]+?)(?:\*\*)?\s*$/gm
+    let m
+    while ((m = re.exec(block))) {
+      const nr = m[1]
+      if (nr.includes('.')) continue // Unterkapitel: fuer den Ueberblick zu fein
+      const titel = klartext(m[2])
+      // Unausgefuellte Vorlagen-Zeile ("1. `TBD`") -> kein Kapitel, sonst zeigt die Sidebar rohe
+      // Platzhalter an, bevor die Gliederung ueberhaupt geschrieben ist.
+      if (!titel || /^TBD$/i.test(titel)) continue
+      kapitel.push({ nummer: Number(nr), titel })
+    }
   }
+  const arbeitstitel = leseKapitelstrukturArbeitstitel(md)
   const gesehen = new Set()
   return {
     vorhanden: true,
     raw: md,
-    kapitel: kapitel.filter((k) => (gesehen.has(k.nummer) ? false : gesehen.add(k.nummer))),
+    kapitel: kapitel
+      .filter((k) => (gesehen.has(k.nummer) ? false : gesehen.add(k.nummer)))
+      .map((k) => ({ ...k, titelKurz: arbeitstitel.get(k.nummer) || null })),
   }
 }
 
@@ -662,12 +857,13 @@ async function istAusgefuellt(file) {
 
 /** Was fuer den Start dasein muss — am Dateiinhalt geprueft, nicht an der Checkliste geglaubt. */
 export async function readSetup() {
-  const [stilreferenzen, vorgaben, stilprofil, forschungsfrage, gliederung] = await Promise.all([
+  const [stilreferenzen, vorgaben, stilprofil, forschungsfrage, gliederung, suchauftraege] = await Promise.all([
     listDir(PATHS.stilreferenzen),
     istAusgefuellt(PATHS.vorgaben),
     istAusgefuellt(PATHS.stilprofil),
     istAusgefuellt(PATHS.forschungsfrage),
     istAusgefuellt(PATHS.gliederung),
+    istAusgefuellt(PATHS.suchauftraege),
   ])
   return {
     vorgaben,
@@ -677,6 +873,7 @@ export async function readSetup() {
     stilreferenzen,
     forschungsfrage,
     gliederung,
+    suchauftraege,
   }
 }
 
@@ -689,7 +886,7 @@ export async function readSetup() {
  * Antwort auf "status.md kann luegen": nicht heimlich korrigieren, sondern sichtbar machen.
  */
 export async function readAll() {
-  const [status, quellen, claims, kapitelDateien, gliederung, reviews, plaene, builds, setup] =
+  const [status, quellen, claims, kapitelDateien, gliederung, reviews, plaene, builds, setup, vorgabenMd] =
     await Promise.all([
       readStatus(),
       readQuellen(),
@@ -700,16 +897,24 @@ export async function readAll() {
       readArgumentationsplaene(),
       readBuilds(),
       readSetup(),
+      readText(PATHS.vorgaben),
     ])
 
   const abgleich = []
+
+  // Offene Rueckfragen aus vorgaben.md sichtbar machen (sonst nur per Dateisystem-Ausflug lesbar,
+  // s. findeOffenePunkte) -- eigene Art "entscheidung", damit die Oberflaeche sie von echten
+  // Diskrepanzen (status.md vs. Dateisystem) unterscheiden kann.
+  for (const text of findeOffenePunkte(vorgabenMd)) {
+    abgleich.push({ art: 'entscheidung', text, pfad: rel(PATHS.vorgaben) })
+  }
 
   for (const w of status.warnungen) abgleich.push({ art: 'lesefehler', text: w })
 
   if (quellen.verwaisteDateien.length) {
     abgleich.push({
       art: 'hinweis',
-      text: `${quellen.verwaisteDateien.length} PDF(s) in sources/ stehen in keinem Register — sie wurden noch nicht gesichtet.`,
+      text: `${quellen.verwaisteDateien.length} PDF(s) in sources/ stehen in keinem Register, sie wurden noch nicht gesichtet.`,
       aktion: 'scan-quellen',
     })
   }
@@ -727,6 +932,18 @@ export async function readAll() {
       text: `Zitierfaehig (CITABLE), aber die Datei fehlt: ${quellen.citableOhneDatei
         .map((f) => f.key || f.datei)
         .join(', ')}. Nach dem Zitations-Gesetz darf eine Quelle ohne Datei nie CITABLE sein.`,
+    })
+  }
+
+  // TOR 2 ist freigegeben, aber aus der Gliederung liessen sich keine Kapitel lesen -- meist ein
+  // Formatierungsproblem im Abschnitt "Argumentationslinie" (z.B. eine Nummerierung, die die Regex
+  // nicht erkennt). Ohne diesen Hinweis zeigt die Kapitel-Uebersicht still "Erscheint, sobald die
+  // Gliederung freigegeben ist.", obwohl TOR 2 direkt daneben als freigegeben erscheint (Befund 7).
+  const tor2Frei = status.tore.some((t) => t.nummer === 2 && t.freigegeben)
+  if (tor2Frei && gliederung.vorhanden && !gliederung.kapitel.length) {
+    abgleich.push({
+      art: 'warnung',
+      text: 'TOR 2 (Gliederung) ist freigegeben, aber aus outline/gliederung.md liessen sich keine Kapitel lesen. Vermutlich ein Formatierungsproblem im Abschnitt „Argumentationslinie".',
     })
   }
 
@@ -754,6 +971,11 @@ export async function readAll() {
     builds,
     setup,
     abgleich,
+    // Nur eine ECHTE Empfehlung zeigen (vorgaben.md tatsaechlich von /vorgaben ausgefuellt) -- die
+    // unausgefuellte Vorlage nennt in ihrem generischen Zielpfad-Hinweis ("-> abzulegen unter
+    // build/stil.csl") selbst schon eine .csl-Datei, die faelschlich als Empfehlung gelesen wuerde
+    // (Testlauf-Befund: Fehlalarm im Standardzustand jedes neuen Projekts, vor dem ersten /vorgaben).
+    cslEmpfehlung: setup.vorgaben ? findeCslEmpfehlung(vorgabenMd) : null,
     projektPfad: rel(PROJEKT),
   }
 }

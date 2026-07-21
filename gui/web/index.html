@@ -3,24 +3,37 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Schreibsystem — Cockpit</title>
+    <title>Schreibsystem-Cockpit</title>
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <div id="verbindung" class="verbindung getrennt" hidden>
-      Keine Verbindung zum Server. Läuft <code>npm start</code> noch?
-    </div>
+    <!-- Gemeinsamer sticky-Container: verbindung und kopf sticken zusammen im normalen Fluss
+         gestapelt, statt als zwei unabhaengige sticky-Geschwister mit gleichem top:0 um dieselbe
+         Viewport-Position zu konkurrieren (Testlauf-Befund: Verbindungsbanner verdeckte die Lauf-
+         Anzeige bei WS-Reconnect waehrend eines langen Laufs). -->
+    <div class="kopf-bereich">
+      <div id="verbindung" class="verbindung getrennt" hidden>
+        Keine Verbindung zum Server. Läuft <code>npm start</code> noch?
+      </div>
 
-    <header class="kopf">
-      <div class="kopf-titel">
-        <h1>Deine wissenschaftliche Arbeit</h1>
-        <p id="kopf-phase" class="kopf-phase" aria-live="polite">…</p>
-      </div>
-      <div class="kopf-rechts">
-        <span id="kosten" class="kosten" title="Verbrauchte Token in dieser Sitzung"></span>
-        <button id="theme-schalter" class="icon-knopf" title="Hell/Dunkel umschalten" aria-label="Hell/Dunkel umschalten">◐</button>
-      </div>
-    </header>
+      <header class="kopf">
+        <div class="kopf-titel">
+          <h1>Deine wissenschaftliche Arbeit</h1>
+          <p id="kopf-phase" class="kopf-phase" aria-live="polite">…</p>
+        </div>
+        <div class="kopf-rechts">
+          <span id="lauf-anzeige" class="lauf-anzeige" hidden aria-live="polite">
+            <span class="puls"></span>
+            <span id="lauf-anzeige-text"></span>
+          </span>
+          <div class="kosten-wrap">
+            <button id="kosten" class="kosten" title="Token-Statistik" aria-expanded="false" aria-haspopup="true"></button>
+            <div id="kosten-popover" class="kosten-popover" role="dialog" aria-label="Token-Statistik" hidden></div>
+          </div>
+          <button id="theme-schalter" class="icon-knopf" title="Hell/Dunkel umschalten" aria-label="Hell/Dunkel umschalten">◐</button>
+        </div>
+      </header>
+    </div>
 
     <!-- Diskrepanz-Banner: was am Dateisystem nicht zum Status passt -->
     <div id="abgleich" class="abgleich" hidden></div>
@@ -65,7 +78,7 @@
             <!-- Strukturierte Aufschluesselung (nur TOR 3: der Claim-Evidence-Plan) -->
             <div id="tor-plan" class="tor-plan" hidden></div>
             <div id="tor-dokumente" class="tor-dokumente"></div>
-            <textarea id="tor-kommentar" class="tor-kommentar" placeholder="Optionale Anmerkung — z. B. was geändert werden soll"></textarea>
+            <textarea id="tor-kommentar" class="tor-kommentar" placeholder="Optionale Anmerkung, z. B. was geändert werden soll"></textarea>
             <div class="tor-knoepfe">
               <button id="tor-frei" class="knopf knopf-primaer">Freigeben und weiter</button>
               <button id="tor-ablehnen" class="knopf knopf-sekundaer">Änderungen anfordern</button>
@@ -98,7 +111,11 @@
               <input type="file" id="upload-quelle" accept=".pdf" multiple class="sr-only" />
             </label>
           </div>
+          <button id="vorschlaege-oeffnen" class="tat vorschlaege-oeffnen-knopf">Quellen-Vorschläge suchen</button>
           <div id="quellen-ampel" class="quellen-ampel"></div>
+          <!-- Dauerhaft erreichbare Quellen-Aktionen (nicht nur ueber die ephemere Naechster-Schritt-
+               Karte) -- sonst wirkt das Recherche-Thema kaum vorhanden (Testlauf-Befund). -->
+          <div id="quellen-aktionen" class="quellen-aktionen"></div>
           <ul id="quellen-liste" class="quellen-liste"></ul>
         </div>
 
@@ -111,12 +128,12 @@
 
     <!-- Datei-Ansicht (Overlay statt Filesystem-Ausflug) -->
     <div id="datei-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="datei-titel" hidden>
-      <div class="overlay-box">
+      <div class="overlay-box gross">
         <div class="overlay-kopf">
           <h3 id="datei-titel"></h3>
           <button id="datei-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
         </div>
-        <pre id="datei-inhalt" class="datei-inhalt"></pre>
+        <div id="datei-inhalt" class="datei-inhalt"></div>
       </div>
     </div>
 
@@ -156,6 +173,35 @@
       </div>
     </div>
 
+    <!-- Zitierstil (CSL) suchen -->
+    <div id="csl-overlay" class="overlay" role="dialog" aria-modal="true" hidden>
+      <div class="overlay-box klein">
+        <div class="overlay-kopf">
+          <h3>Zitierstil (CSL) suchen</h3>
+          <button id="csl-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <p class="overlay-hilfe" id="csl-hilfe" hidden>Kein lokaler CSL-Stil-Index gefunden. Lade die Datei stattdessen manuell hoch.</p>
+        <input type="text" id="csl-suche" class="tor-kommentar" placeholder="z. B. APA, DGPs, IEEE …" aria-label="Zitierstil suchen" />
+        <ul id="csl-treffer" class="csl-treffer"></ul>
+      </div>
+    </div>
+
+    <!-- Quellen-Vorschläge (OpenAlex) -->
+    <div id="vorschlaege-overlay" class="overlay" role="dialog" aria-modal="true" hidden>
+      <div class="overlay-box gross">
+        <div class="overlay-kopf">
+          <h3>Quellen-Vorschläge (OpenAlex)</h3>
+          <button id="vorschlaege-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <p class="overlay-hilfe">
+          Vorschläge, keine Übernahme: kein Treffer wird automatisch heruntergeladen oder ins Register
+          eingetragen. Prüfe die Eignung selbst und lege eine passende PDF wie gewohnt oben ab.
+        </p>
+        <input type="text" id="vorschlaege-suche" class="tor-kommentar" placeholder="Suchstring aus den Sucheaufträgen einfügen oder eigenes Thema …" aria-label="Quellen suchen" />
+        <ul id="vorschlaege-treffer" class="vorschlaege-treffer"></ul>
+      </div>
+    </div>
+
     <!-- Themen-Eingabe (Forschungsfrage) -->
     <div id="thema-overlay" class="overlay" role="dialog" aria-modal="true" hidden>
       <div class="overlay-box klein">
@@ -163,7 +209,7 @@
           <h3>Womit fängt deine Arbeit an?</h3>
           <button id="thema-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
         </div>
-        <p class="overlay-hilfe">Nenne dein Thema in einem Satz. Das System schlägt dir daraus eine Forschungsfrage vor — die schärfst du dann gemeinsam.</p>
+        <p class="overlay-hilfe">Nenne dein Thema in einem Satz. Das System schlägt dir daraus eine Forschungsfrage vor, die schärfst du dann gemeinsam.</p>
         <textarea id="thema-eingabe" class="tor-kommentar" rows="3" placeholder="Mein Thema ist …"></textarea>
         <div class="tor-knoepfe">
           <button id="thema-start" class="knopf knopf-primaer">Vorschlag erarbeiten</button>
