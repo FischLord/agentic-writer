@@ -1316,3 +1316,158 @@ test('Unterkapitel: Einklappen eines Kapitels laesst die Liste eines anderen una
   assert.notEqual(listen[1].style.display, 'none', 'Kapitel 3 bleibt ausgeklappt')
   toggles[0].click() // aufraeumen (Set wieder leeren)
 })
+
+// ---------------------------------------------------------------- Quelle korrigieren
+
+function projektMitQuelle(zusatz = {}) {
+  const p = leererProjekt()
+  p.quellen = {
+    dateien: ['mueller2020.pdf'], anzahlDateien: 1,
+    register: [{
+      key: 'mueller2020', autor: 'Müller', jahr: '2020', auflage: '', titel: 'Growth Mindset',
+      typ: 'artikel', datei: 'mueller2020.pdf', dateiVorhanden: true, relevanz: 'hoch',
+      status: 'GEPRUEFT', notiz: '', ...zusatz,
+    }],
+    anzahlRegister: 1, citable: 0, nachStatus: { GEPRUEFT: 1 }, verwaisteDateien: [], fehlendeDateien: [], citableOhneDatei: [],
+  }
+  return p
+}
+
+test('Quelle korrigieren: Knopf oeffnet das Overlay mit vorausgefuellten Werten', () => {
+  speise({ projekt: projektMitQuelle(), runs: [] })
+  const btn = dom.querySelector('.quelle-korrigieren-knopf')
+  assert.ok(btn, 'Korrigieren-Knopf muss an der Quellen-Zeile stehen')
+  btn.click()
+  assert.equal(dom.getElementById('quelle-korrigieren-overlay').hidden, false)
+  assert.equal(dom.getElementById('qk-key').value, 'mueller2020')
+  assert.equal(dom.getElementById('qk-autor').value, 'Müller')
+  assert.equal(dom.getElementById('qk-status').value, 'GEPRUEFT')
+})
+
+test('Quelle korrigieren: Schliessen-Knopf schliesst das Overlay wieder', () => {
+  speise({ projekt: projektMitQuelle(), runs: [] })
+  dom.querySelector('.quelle-korrigieren-knopf').click()
+  dom.getElementById('qk-schliessen').click()
+  assert.equal(dom.getElementById('quelle-korrigieren-overlay').hidden, true)
+})
+
+// linkedom's <select>.value hat keinen Setter (nur einen Getter ueber option[selected], s.
+// select-element.js) -- die Auswahl muss deshalb wie im echten Browser ueber die Option selbst
+// gesetzt werden. Nur die Zieloption anfassen: linkedom raeumt beim Setzen von selected=true die
+// vorige Auswahl schon selbst ab (ein zusaetzliches selected=false auf den anderen Optionen wuerde
+// dieselbe Zieloption gleich wieder abwaehlen, s. option-element.js).
+function waehleOption(selectEl, wert) {
+  const treffer = [...selectEl.options].find((opt) => opt.value === wert)
+  if (treffer) treffer.selected = true
+  selectEl.dispatchEvent(new window.Event('change'))
+}
+
+test('Quelle korrigieren: Begruendungsfeld erscheint nur bei CITABLE/VERWORFEN', () => {
+  speise({ projekt: projektMitQuelle(), runs: [] })
+  dom.querySelector('.quelle-korrigieren-knopf').click()
+  assert.equal(dom.getElementById('qk-begruendung-feld').hidden, true, 'bei GEPRUEFT kein Begruendungsfeld')
+
+  waehleOption(dom.getElementById('qk-status'), 'CITABLE')
+  assert.equal(dom.getElementById('qk-begruendung-feld').hidden, false, 'bei CITABLE erscheint das Begruendungsfeld')
+
+  waehleOption(dom.getElementById('qk-status'), 'VERWORFEN')
+  assert.equal(dom.getElementById('qk-begruendung-feld').hidden, false, 'bei VERWORFEN erscheint das Begruendungsfeld')
+
+  waehleOption(dom.getElementById('qk-status'), 'GESCANNT')
+  assert.equal(dom.getElementById('qk-begruendung-feld').hidden, true, 'bei GESCANNT verschwindet es wieder')
+})
+
+test('Quelle korrigieren: Speichern bleibt ohne Begruendung gesperrt, wenn CITABLE/VERWORFEN gewaehlt ist', () => {
+  speise({ projekt: projektMitQuelle(), runs: [] })
+  dom.querySelector('.quelle-korrigieren-knopf').click()
+  assert.equal(dom.getElementById('qk-speichern').disabled, false, 'ohne Statuswechsel ist Speichern nicht gesperrt')
+
+  waehleOption(dom.getElementById('qk-status'), 'CITABLE')
+  assert.equal(dom.getElementById('qk-speichern').disabled, true, 'ohne Begruendung gesperrt')
+
+  dom.getElementById('qk-begruendung').value = 'Peer-Review-Zeitschrift, Methodik geprueft.'
+  dom.getElementById('qk-begruendung').dispatchEvent(new window.Event('input'))
+  assert.equal(dom.getElementById('qk-speichern').disabled, false, 'mit Begruendung wieder frei')
+})
+
+// Regression: Im echten Browser gefunden. Die Begruendungspflicht haengt am WECHSEL des Status, nicht
+// an seinem Wert. Sonst liesse sich an einer bereits zitierfaehigen Quelle kein Tippfehler mehr
+// richtigstellen -- das Feld stuende beim Oeffnen auf CITABLE, Speichern waere gesperrt, und der
+// Mensch muesste eine Begruendung fuer eine Entscheidung erfinden, die er gar nicht trifft. Der
+// Server verlangt den Grund ebenfalls nur bei einer Aenderung (register-schreiben.mjs).
+test('Quelle korrigieren: bereits CITABLE — Korrektur ohne Statuswechsel braucht keine Begruendung', () => {
+  speise({ projekt: projektMitQuelle({ status: 'CITABLE' }), runs: [] })
+  dom.querySelector('.quelle-korrigieren-knopf').click()
+
+  assert.equal(dom.getElementById('qk-begruendung-feld').hidden, true,
+    'ohne Statuswechsel darf das Begruendungsfeld gar nicht erst erscheinen')
+  assert.equal(dom.getElementById('qk-speichern').disabled, false,
+    'eine reine Metadaten-Korrektur an einer zitierfaehigen Quelle muss speicherbar sein')
+
+  // Umgekehrt: WEG von CITABLE ist wieder eine Entscheidung und verlangt den Grund.
+  waehleOption(dom.getElementById('qk-status'), 'VERWORFEN')
+  assert.equal(dom.getElementById('qk-speichern').disabled, true,
+    'der Wechsel nach VERWORFEN braucht weiterhin eine Begruendung')
+
+  // Und zurueck auf den Ausgangswert loest die Sperre wieder.
+  waehleOption(dom.getElementById('qk-status'), 'CITABLE')
+  assert.equal(dom.getElementById('qk-speichern').disabled, false,
+    'zurueck auf den urspruenglichen Status ist kein Wechsel mehr')
+})
+
+test('Quelle korrigieren: Fehlerantwort erscheint im Klartext, Overlay bleibt offen, Eingaben bleiben erhalten', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/quelle-korrigieren')) {
+      return { ok: false, status: 400, json: async () => ({ fehler: 'Der Zitierschluessel darf nicht leer sein.' }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: projektMitQuelle(), runs: [] })
+    dom.querySelector('.quelle-korrigieren-knopf').click()
+    dom.getElementById('qk-autor').value = 'Mueller'
+    dom.getElementById('qk-speichern').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.equal(dom.getElementById('quelle-korrigieren-overlay').hidden, false, 'Overlay bleibt bei Fehler offen')
+    assert.equal(dom.getElementById('qk-fehler').hidden, false)
+    assert.match(dom.getElementById('qk-fehler').textContent, /Zitierschluessel darf nicht leer sein/)
+    assert.equal(dom.getElementById('qk-autor').value, 'Mueller', 'Eingabe bleibt erhalten')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('Quelle korrigieren: nur geaenderte Felder werden gesendet', async () => {
+  const urspruenglichesFetch = global.fetch
+  let gesendeterBody = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/quelle-korrigieren')) {
+      gesendeterBody = JSON.parse(opt.body)
+      return { ok: true, json: async () => ({ ok: true, quelle: {} }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: projektMitQuelle(), runs: [] })
+    dom.querySelector('.quelle-korrigieren-knopf').click()
+    dom.getElementById('qk-jahr').value = '2021' // einzige tatsaechliche Aenderung
+    dom.getElementById('qk-speichern').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.ok(gesendeterBody, 'Anfrage muss gesendet worden sein')
+    assert.equal(gesendeterBody.key, 'mueller2020')
+    assert.deepEqual(gesendeterBody.aenderungen, { jahr: '2021' }, 'nur das geaenderte Feld darf in aenderungen stehen')
+    assert.equal(dom.getElementById('quelle-korrigieren-overlay').hidden, true, 'Overlay schliesst bei Erfolg')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('Quelle korrigieren: verwaiste PDFs (noch nicht im Register) bekommen keinen Korrigieren-Knopf', () => {
+  const p = leererProjekt()
+  p.quellen = { dateien: ['neu.pdf'], anzahlDateien: 1, register: [], anzahlRegister: 0, citable: 0, nachStatus: {}, verwaisteDateien: ['neu.pdf'], fehlendeDateien: [], citableOhneDatei: [] }
+  speise({ projekt: p, runs: [] })
+  assert.equal(dom.querySelectorAll('.quelle-korrigieren-knopf').length, 0)
+})

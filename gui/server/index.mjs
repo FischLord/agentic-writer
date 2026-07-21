@@ -33,6 +33,7 @@ import { leseVerlauf } from './verlauf-persistenz.mjs'
 import * as CSL from './csl-repo.mjs'
 import { leseHistorie } from './token-historie.mjs'
 import { sucheQuellenVorschlaege } from './openalex.mjs'
+import { korrigiereQuelle } from './register-schreiben.mjs'
 
 // Sperre, Aufraeumen und das eigentliche server.listen() passieren erst in starteServer() am
 // Dateiende — und nur, wenn diese Datei direkt gestartet wird (npm start). Beim Import aus einem
@@ -338,6 +339,37 @@ async function api(req, res, url) {
     const { runId } = await leseBody(req)
     await engine.abbrechen(runId)
     return sendJson(res, 200, { ok: true })
+  }
+
+  /**
+   * Der menschliche Schreibweg ins Quellen-Register (s. register-schreiben.mjs). Herkunft, CSRF und
+   * Content-Type traegt bereits der gemeinsame Zaun oben in dieser Funktion — hier steht nur noch,
+   * was diese Route zusaetzlich braucht.
+   */
+  if (req.method === 'POST' && p === '/api/quelle-korrigieren') {
+    // Derselbe Riegel wie in aktion(): Waehrend ein Lauf arbeitet ODER an einem Tor wartet, greift
+    // ein Agent auf dasselbe quellen-register.csv zu. Kaeme die Korrektur des Menschen zeitgleich
+    // dazu, laesen beide dieselbe alte Fassung und die spaeter geschriebene ueberdeckte die andere
+    // still — eine Statusvergabe waere spurlos weg. Darum nicht mischen, sondern abweisen.
+    const wartend = await runs.aktiverRun()
+    if (engine.istBeschaeftigt() || wartend) {
+      const hinweis = wartend && wartend.zustand === 'WARTET_AUF_TOR'
+        ? `„${wartend.titel}" wartet gerade auf deine Entscheidung. Bitte erst dort freigeben oder ablehnen — danach laesst sich die Quelle wieder aendern.`
+        : 'Es laeuft gerade ein anderer Vorgang, der ebenfalls am Quellen-Register arbeitet. Bitte warte, bis er fertig ist oder ein Tor erreicht.'
+      return sendJson(res, 409, { fehler: hinweis })
+    }
+    const { key, aenderungen, grund } = await leseBody(req)
+    try {
+      const { quelle, hinweis } = await korrigiereQuelle({ key, aenderungen, grund })
+      // Die Quellenliste haengt in jedem offenen Browser am Zustand — ohne diesen Anstoss zeigte ein
+      // zweiter Tab weiter den alten Status und der Mensch entschiede auf veralteter Grundlage.
+      broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
+      return sendJson(res, 200, { ok: true, quelle, hinweis })
+    } catch (e) {
+      // Die Meldung geht UNVERAENDERT durch: register-schreiben.mjs formuliert sie bereits fuer den
+      // Menschen vor der Oberflaeche. Jede Ergaenzung hier machte sie nur unschaerfer.
+      return sendJson(res, 400, { fehler: String(e?.message || e) })
+    }
   }
 
   return sendJson(res, 404, { fehler: 'unbekannte Route' })

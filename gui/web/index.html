@@ -202,6 +202,80 @@
       </div>
     </div>
 
+    <!-- Quelle korrigieren (Register-Zeile per Hand richtigstellen) -->
+    <div id="quelle-korrigieren-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="quelle-korrigieren-titel" hidden>
+      <div class="overlay-box klein">
+        <div class="overlay-kopf">
+          <h3 id="quelle-korrigieren-titel">Quelle korrigieren</h3>
+          <button id="qk-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <p class="overlay-hilfe">Ändere nur, was tatsächlich falsch ist. Alle anderen Angaben bleiben, wie sie sind.</p>
+        <div class="quelle-korrigieren-form">
+          <div class="qk-feld">
+            <label for="qk-key">Zitierschlüssel</label>
+            <input type="text" id="qk-key" />
+          </div>
+          <div class="qk-feld">
+            <label for="qk-autor">Autor</label>
+            <input type="text" id="qk-autor" />
+          </div>
+          <div class="qk-feld">
+            <label for="qk-jahr">Jahr</label>
+            <input type="text" id="qk-jahr" />
+          </div>
+          <div class="qk-feld">
+            <label for="qk-auflage">Auflage</label>
+            <input type="text" id="qk-auflage" />
+          </div>
+          <div class="qk-feld qk-feld-breit">
+            <label for="qk-titel">Titel</label>
+            <input type="text" id="qk-titel" />
+          </div>
+          <div class="qk-feld">
+            <label for="qk-typ">Typ</label>
+            <input type="text" id="qk-typ" placeholder="z. B. artikel, monografie" />
+          </div>
+          <div class="qk-feld">
+            <label for="qk-datei">Datei</label>
+            <input type="text" id="qk-datei" />
+          </div>
+          <div class="qk-feld">
+            <label for="qk-relevanz">Relevanz</label>
+            <select id="qk-relevanz">
+              <option value="">(keine Angabe)</option>
+              <option value="hoch">hoch</option>
+              <option value="mittel">mittel</option>
+              <option value="niedrig">niedrig</option>
+            </select>
+          </div>
+          <div class="qk-feld">
+            <label for="qk-status">Status</label>
+            <select id="qk-status">
+              <option value="NEU">NEU</option>
+              <option value="GESCANNT">GESCANNT</option>
+              <option value="GEPRUEFT">GEPRUEFT</option>
+              <option value="CITABLE">CITABLE (zitierfähig)</option>
+              <option value="VERWORFEN">VERWORFEN</option>
+            </select>
+          </div>
+          <div class="qk-feld qk-feld-breit">
+            <label for="qk-notiz">Notiz</label>
+            <textarea id="qk-notiz" rows="2"></textarea>
+          </div>
+          <div class="qk-feld qk-feld-breit" id="qk-begruendung-feld" hidden>
+            <label for="qk-begruendung">Begründung</label>
+            <p class="qk-begruendung-hilfe">„Zitierfähig" und „verworfen" sind Entscheidungen, die nachvollziehbar bleiben sollen: deine Begründung landet im Register und in den Entscheidungen der Arbeit.</p>
+            <textarea id="qk-begruendung" rows="2"></textarea>
+          </div>
+        </div>
+        <p id="qk-fehler" class="qk-fehler" role="alert" aria-live="assertive" hidden></p>
+        <div class="tor-knoepfe">
+          <button id="qk-speichern" class="knopf knopf-primaer">Speichern</button>
+          <button id="qk-abbrechen" class="knopf knopf-still">Abbrechen</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Themen-Eingabe (Forschungsfrage) -->
     <div id="thema-overlay" class="overlay" role="dialog" aria-modal="true" hidden>
       <div class="overlay-box klein">

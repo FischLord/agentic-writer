@@ -612,23 +612,36 @@ function renderQuellen(q) {
   // Register-Einträge
   for (const r of q.register) {
     const z = el('li', 'quelle-zeile')
-    z.append(el('div', 'quelle-titel', r.titel || r.key || r.datei || '(ohne Titel)'))
+    const inhalt = el('div', 'quelle-zeile-inhalt')
+    inhalt.append(el('div', 'quelle-titel', r.titel || r.key || r.datei || '(ohne Titel)'))
     const meta = el('div', 'quelle-meta')
     const marke = el('span', `status-marke status-${r.status || 'NEU'}`, r.status || 'NEU')
     meta.append(marke)
     if (r.autor) meta.append(el('span', null, `${r.autor}${r.jahr ? ' ' + r.jahr : ''}`))
     if (!r.dateiVorhanden && r.datei) meta.append(el('span', 'quelle-warnung', '· Datei fehlt!'))
-    z.append(meta)
+    inhalt.append(meta)
+    z.append(inhalt)
+    // Nur Register-Eintraege haben einen Zitierschluessel, ueber den /api/quelle-korrigieren die
+    // Zeile identifiziert -- verwaiste PDFs (unten) sind noch nicht im Register und bekommen den
+    // Knopf deshalb nicht.
+    const korrigierenBtn = el('button', 'quelle-korrigieren-knopf', '✎')
+    korrigierenBtn.type = 'button'
+    korrigierenBtn.title = 'Quelle korrigieren'
+    korrigierenBtn.setAttribute('aria-label', `${r.titel || r.key || 'Quelle ohne Titel'} korrigieren`)
+    korrigierenBtn.onclick = () => oeffneQuelleKorrigieren(r)
+    z.append(korrigierenBtn)
     liste.append(z)
   }
   // Verwaiste PDFs (noch nicht im Register)
   for (const d of q.verwaisteDateien) {
     const z = el('li', 'quelle-zeile')
-    z.append(el('div', 'quelle-titel', d))
+    const inhalt = el('div', 'quelle-zeile-inhalt')
+    inhalt.append(el('div', 'quelle-titel', d))
     const meta = el('div', 'quelle-meta')
     meta.append(el('span', 'status-marke status-NEU', 'neu'))
     meta.append(el('span', null, 'noch nicht gesichtet'))
-    z.append(meta)
+    inhalt.append(meta)
+    z.append(inhalt)
     liste.append(z)
   }
 }
@@ -1181,7 +1194,7 @@ function schliesseOverlay(id) {
 // Fokus-Fang: Tab innerhalb des offenen Overlays halten.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return
-  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'csl-overlay', 'vorschlaege-overlay']
+  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'csl-overlay', 'vorschlaege-overlay', 'quelle-korrigieren-overlay']
     .map((id) => $(id))
     .find((o) => !o.hidden)
   if (!offen) return
@@ -1431,10 +1444,126 @@ $('ueberarbeiten-start').onclick = () => {
   aktion({ was: 'ueberarbeiten', nummer: ueberarbeitenKapitel, wunsch })
 }
 
+// ---------------------------------------------------------------- Quelle korrigieren
+
+// Einfache Textfelder (inkl. Notiz-Textarea, verhaelt sich fuer .value gleich): 1:1 zwischen
+// Register-Spalte und Feld-ID. relevanz/status sind Auswahlfelder mit eigenem Standardwert und
+// werden deshalb getrennt behandelt (s. QK_SELECTFELDER).
+const QK_TEXTFELDER = [
+  { feld: 'key', id: 'qk-key' },
+  { feld: 'autor', id: 'qk-autor' },
+  { feld: 'jahr', id: 'qk-jahr' },
+  { feld: 'auflage', id: 'qk-auflage' },
+  { feld: 'titel', id: 'qk-titel' },
+  { feld: 'typ', id: 'qk-typ' },
+  { feld: 'datei', id: 'qk-datei' },
+  { feld: 'notiz', id: 'qk-notiz' },
+]
+const QK_SELECTFELDER = [
+  { feld: 'relevanz', id: 'qk-relevanz', standard: '' },
+  { feld: 'status', id: 'qk-status', standard: 'NEU' }, // gleicher Standard wie die Anzeige in renderQuellen
+]
+
+// select.value hat in einigen DOM-Implementierungen (unser Test-DOM linkedom eingeschlossen) keinen
+// Setter, nur einen Getter ueber das erste option[selected] -- Setzen ueber die Option selbst ist
+// die portable Variante und funktioniert gleichermassen im echten Browser. Nur die GEWAEHLTE Option
+// anfassen (nicht alle auf false setzen): ein <select> ist Single-Choice, das Setzen einer Option auf
+// selected=true raeumt die vorige Auswahl bereits selbst ab.
+function setzeSelectWert(id, wert) {
+  const treffer = [...$(id).options].find((opt) => opt.value === wert)
+  if (treffer) treffer.selected = true
+}
+
+let korrigierenOriginal = null // Snapshot der Quelle beim Oeffnen -- Grundlage fuer den Diff beim Speichern
+function oeffneQuelleKorrigieren(quelle) {
+  korrigierenOriginal = quelle
+  $('quelle-korrigieren-titel').textContent = `Quelle korrigieren: ${quelle.titel || quelle.key || 'ohne Titel'}`
+  for (const { feld, id } of QK_TEXTFELDER) $(id).value = quelle[feld] || ''
+  for (const { feld, id, standard } of QK_SELECTFELDER) setzeSelectWert(id, quelle[feld] || standard)
+  $('qk-begruendung').value = ''
+  $('qk-fehler').hidden = true
+  $('qk-fehler').textContent = ''
+  aktualisiereBegruendungssichtbarkeit()
+  aktualisiereQkSpeichernKnopf()
+  oeffneOverlay('quelle-korrigieren-overlay', 'qk-key')
+}
+
+/** CITABLE/VERWORFEN sind Entscheidungen, die eine Begruendung tragen (landet im Register und in
+ * decisions.md) -- verlangt wird sie aber nur, wenn der Status GERADE JETZT dorthin WECHSELT.
+ *
+ * Die blosse Auswahl reicht nicht als Bedingung: Beim Oeffnen steht im Feld der bereits gespeicherte
+ * Status. Wer an einer laengst zitierfaehigen Quelle nur einen Tippfehler im Autor richtigstellt,
+ * muesste sonst eine Begruendung fuer eine Entscheidung erfinden, die er gar nicht trifft -- und
+ * koennte ohne sie nicht speichern. Der Server sieht es genauso (register-schreiben.mjs verlangt den
+ * Grund an `statusGeaendert`); waere die Oberflaeche hier strenger, sperrte sie einen Fall, den die
+ * Regel ausdruecklich erlaubt. */
+function brauchtBegruendung() {
+  const jetzt = $('qk-status').value
+  const vorher = (korrigierenOriginal?.status || 'NEU').toUpperCase()
+  return jetzt !== vorher && ['CITABLE', 'VERWORFEN'].includes(jetzt)
+}
+function aktualisiereBegruendungssichtbarkeit() {
+  $('qk-begruendung-feld').hidden = !brauchtBegruendung()
+}
+function aktualisiereQkSpeichernKnopf() {
+  $('qk-speichern').disabled = brauchtBegruendung() && !$('qk-begruendung').value.trim()
+}
+$('qk-status').addEventListener('change', () => {
+  aktualisiereBegruendungssichtbarkeit()
+  aktualisiereQkSpeichernKnopf()
+})
+$('qk-begruendung').addEventListener('input', aktualisiereQkSpeichernKnopf)
+
+/** Nur tatsaechlich geaenderte Felder gehen an den Server (Vertrag: "Sende in aenderungen NUR die
+ * Felder, die der Mensch tatsaechlich geaendert hat"). */
+function sammleQkAenderungen() {
+  const aenderungen = {}
+  for (const { feld, id } of QK_TEXTFELDER) {
+    const wert = $(id).value.trim()
+    const original = (korrigierenOriginal[feld] || '').toString().trim()
+    if (wert !== original) aenderungen[feld] = wert
+  }
+  for (const { feld, id, standard } of QK_SELECTFELDER) {
+    const wert = $(id).value
+    const original = korrigierenOriginal[feld] || standard
+    if (wert !== original) aenderungen[feld] = wert
+  }
+  return aenderungen
+}
+async function sendeQkKorrektur() {
+  if (!korrigierenOriginal) return
+  const aenderungen = sammleQkAenderungen()
+  if (!Object.keys(aenderungen).length) {
+    schliesseOverlay('quelle-korrigieren-overlay')
+    return
+  }
+  const body = { key: korrigierenOriginal.key, aenderungen }
+  const begruendung = $('qk-begruendung').value.trim()
+  if (begruendung) body.grund = begruendung
+  $('qk-speichern').disabled = true
+  try {
+    await api('/api/quelle-korrigieren', body)
+    // Erst nach bestaetigtem Erfolg schliessen -- bei 400/409 bleiben Overlay und Eingaben erhalten,
+    // die Fehlermeldung erscheint im Klartext (gleiches Muster wie torEntscheidung oben).
+    schliesseOverlay('quelle-korrigieren-overlay')
+  } catch (e) {
+    $('qk-fehler').textContent = e.message
+    $('qk-fehler').hidden = false
+  } finally {
+    aktualisiereQkSpeichernKnopf()
+  }
+}
+$('qk-speichern').onclick = sendeQkKorrektur
+$('qk-abbrechen').onclick = () => schliesseOverlay('quelle-korrigieren-overlay')
+$('qk-schliessen').onclick = () => schliesseOverlay('quelle-korrigieren-overlay')
+$('quelle-korrigieren-overlay').onclick = (e) => {
+  if (e.target === $('quelle-korrigieren-overlay')) schliesseOverlay('quelle-korrigieren-overlay')
+}
+
 // ---------------------------------------------------------------- Tastatur
 
 // Escape schliesst das offene Overlay (mit Fokus-Rueckgabe). Enter (ohne Shift) sendet in den Feldern.
-const overlays = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay']
+const overlays = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'quelle-korrigieren-overlay']
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const offen = overlays.find((id) => !$(id).hidden)
