@@ -91,11 +91,18 @@ zurück; der Orchestrator (Hauptsession) schreibt ihn nach `projekt/reviews/`.
    `Write, Edit`. Das ist die tragende Garantie.
 2. **Sekundär (defense-in-depth): der Hook** `.claude/hooks/guard-writes.py` (PreToolUse, auch im
    `bypassPermissions`-Modus). Er fängt zusätzlich ab, dass selbst der `schreibagent` `forschungsfrage.md`
-   / `gliederung.md` schreibt und dass `CITABLE` nur vom `quellenpruefer` gesetzt wird. **Hinweis:** Der
-   Hook unterscheidet Agenten über `agent_type`/`agent_id` im PreToolUse-Input; ob Claude Code diese
-   Felder unter Windows zuverlässig liefert, ist **empirisch in einer frischen Session zu verifizieren**
-   (Negativtest: ein read-only-Agent versucht einen `chapters/`-Edit → muss scheitern). Bis dahin trägt
-   Linie 1 die Sicherheit.
+   / `gliederung.md` schreibt und dass `CITABLE` nur vom `quellenpruefer` gesetzt wird. Der Hook
+   unterscheidet Agenten über `agent_type`/`agent_id` im PreToolUse-Input.
+
+   **Empirisch verifiziert am 2026-07-21** (Windows 11, frische Session) — beide identitätsabhängigen
+   Regeln greifen, ein echter `schreibagent`-Subagent wurde je einmal darauf angesetzt:
+   - **Regel 2:** Edit auf `projekt/planning/forschungsfrage.md` → **blockiert**, Datei unverändert.
+   - **Regel 3:** Zeile mit Status `CITABLE` ins `quellen-register.csv` → **blockiert**, Datei
+     unverändert. Die Ablehnung nannte den Aufrufer namentlich („Aufrufender Agent: 'schreibagent'"),
+     womit auch die Übertragung von `agent_type` belegt ist.
+
+   Linie 2 trägt also tatsächlich mit — sie bleibt trotzdem die *zweite* Linie: Linie 1 ist die
+   strukturelle Garantie, der Hook ist bewusst fail-open bei eigenen Fehlern.
 
 ---
 
