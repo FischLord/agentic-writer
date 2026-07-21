@@ -414,16 +414,25 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
    **Entschieden (2026-07-21): neues Beispielthema, komplett von vorn** — also inklusive `/vorgaben`,
    `/stilprofil`, Leitfaden-Upload und CSL-Auswahl, die im XAI-Lauf nur Platzhalter waren. Der alte
    Lauf liegt zum Nachschlagen im Tag `archiv/thesis-xai-lauf`.
-2. **Register-Korrektur nach dem Kombi-Prinzip des Nutzers**: Gespräch am Tor als Normalweg + eine
-   **strukturierte Bedienung als Sicherheitsnetz**, wenn das Gespräch nicht greift (falsch erkannte
-   Quelle korrigieren, Claim sichtbar verwalten/streichen).
+2. ~~**Register-Korrektur nach dem Kombi-Prinzip des Nutzers**~~ — **für Quellen erledigt
+   (2026-07-21).** `register-schreiben.mjs` + `POST /api/quelle-korrigieren` + Overlay in der
+   Quellen-Karte. Der Server schreibt die Registerzeile direkt (kein Lauf, keine Tokens) und setzt
+   die Invarianten selbst durch, weil dieser Weg den `guard-writes.py`-Hook bewusst umgeht:
+   Spalten-Allowlist, `geprueft_von` nur vom System, `CITABLE`/`VERWORFEN` nur mit Begründung
+   (→ Notiz + `decisions.md`), Schlüsselwechsel gesperrt solange etwas darauf verweist, kein
+   Schreiben während ein Lauf arbeitet oder am Tor wartet.
+   **Offen geblieben (Nutzer-Entscheidung):** Claims verwalten/streichen. Bewusst zurückgestellt —
+   ein gestrichener Claim, dessen Anker `<!-- claim: KNN-Cxx -->` im Kapitel stehen bleibt, bricht
+   `validate-citations.py`; die saubere Variante wäre „entwerten statt löschen" (Claim auf `OFFEN`/
+   `UNCERTAIN` zurückstufen, Anker bleibt gültig).
 3. **Live-Ansicht-Ebene** entscheiden (Nutzer schaut sie sich erst an): technische Werkzeug-Ebene
    lassen oder in Klartext übersetzen („prüft gerade deine Quellen…").
 4. **`/neue-arbeit` anbinden** — hängt an der Multi-Projekt-Entscheidung (unten).
-5. **Optional, noch nicht angefasst:** Schriftgrößen-Skala vereinheitlichen — die App nutzt aktuell
-   ~10 knapp benachbarte Größen (0.72rem–0.95rem) ohne klare Stufen; im Design-Review aufgefallen,
-   aber bewusst nicht selbst entschieden (kein konkretes Nutzer-Feedback dazu, anders als bei der
-   Einrichtung-Symmetrie).
+5. ~~**Optional, noch nicht angefasst:** Schriftgrößen-Skala vereinheitlichen~~ — **erledigt
+   (2026-07-21).** Es waren tatsächlich 18 verschiedene Größen in 68 Deklarationen (0.7rem–1.4rem),
+   nicht ~10. Jetzt sechs Stufen als Tokens in `:root` (`--fs-xs` … `--fs-xxl`), bei 16px Wurzel alle
+   ganzzahlig in Pixeln: 12/13/14/16/18/22. **Regel für neuen Code:** `font-size` immer über diese
+   Tokens, nie als roher rem-Wert.
 6. ~~Aus dem laufenden realen Testlauf (2026-07-20), noch offen — Nutzer bewusst auf „später"
    verschoben~~ — **erledigt, siehe Abschnitt 2, „Update (2026-07-20, die 8 zurückgestellten
    Testlauf-Befunde behoben)".** Die Detailbeschreibungen der einzelnen 8 Befunde (Leitfaden-Upload,
