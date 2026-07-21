@@ -410,8 +410,10 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
    Gliederung → Quellen hochladen/sichten/prüfen → mind. ein Kapitel bis TOR 4) — deckt zugleich den
    noch offenen Punkt „echter `/kapitel`-Lauf (nicht nur `/ueberarbeiten`) nach dem B-1-Fix" ab (s.
    Abschnitt 4) und zeigt die Politur-Fixes dieser Sitzung im echten Gebrauch statt nur an
-   Kunstzuständen. Das echte Projekt (`projekt/`) steht aktuell auf frischer `SETUP`-Phase, 0 Quellen
-   — entweder darauf aufsetzen oder ein neues Beispielthema wählen, Nutzer entscheidet zu Sitzungsbeginn.
+   Kunstzuständen. Das echte Projekt (`projekt/`) steht aktuell auf frischer `SETUP`-Phase, 0 Quellen.
+   **Entschieden (2026-07-21): neues Beispielthema, komplett von vorn** — also inklusive `/vorgaben`,
+   `/stilprofil`, Leitfaden-Upload und CSL-Auswahl, die im XAI-Lauf nur Platzhalter waren. Der alte
+   Lauf liegt zum Nachschlagen im Tag `archiv/thesis-xai-lauf`.
 2. **Register-Korrektur nach dem Kombi-Prinzip des Nutzers**: Gespräch am Tor als Normalweg + eine
    **strukturierte Bedienung als Sicherheitsnetz**, wenn das Gespräch nicht greift (falsch erkannte
    Quelle korrigieren, Claim sichtbar verwalten/streichen).
@@ -560,16 +562,23 @@ statt Final-Check; kein CLI für Laien.
 
 ## 10. Branch-Lage
 
-- `gui-cockpit` — die komplette GUI (enthält den Hook-Fix). **Hier liegt die Arbeit.** Diese
-  Release-Runde (B-1/B-2/B-3-Fixes + die adversariale Multi-Agent-Verifikation samt Folgefixes:
-  Wächter-Signatur, `abbrechen()`-Race, Zombie-Lauf-Lücke, PDF-Sidecar-Robustheit,
-  `GUI_EXTRA_ORIGIN`-Normalisierung, Doku) wurde selektiv von `test/thesis-xai-lauf` hierher übernommen
-  — die dortigen Thesis-Inhalte (`projekt/`-Artefakte, Kapitel-Reviews, `decisions.md`) bewusst NICHT,
-  die gehören nicht in den Feature-Branch. Die einzige Ausnahme ist `gui/TESTLAUF-BEFUNDE.md`, das
-  bewusst auf `test/thesis-xai-lauf` bleibt (es ist der Testlauf-Log, kein Cockpit-Dokument) — Details
-  zum Live-Beweis dort nachlesen.
-- `test/thesis-xai-lauf` — von `gui-cockpit` abgezweigt; **die Quelle dieser Runde** und zugleich der
-  reale End-to-End-Beweis (echter Thesis-Testlauf, echte Live-Läufe gegen genau diesen Fixstand).
-  Enthält zusätzlich die kompletten Thesis-Artefakte in `projekt/`.
-- `fix/hook-pfad-zaun` — nur der Sicherheits-Bugfix am Hook, weiterhin **nicht** in `main` gemerged.
-- `main` — unverändert, kein `gui/`-Ordner.
+**Konsolidiert am 2026-07-21 auf bewusst genau zwei Branches** (Nutzer-Entscheidung):
+
+- `main` — **nur das Skill-/Agenten-System**, bewusst **ohne** `gui/`-Ordner. Wer die Maschine ohne
+  Cockpit will, klont `main`.
+- `gui-cockpit` — **die GUI, neuester Stand mit allen Fixes.** Hier wird gearbeitet. Enthält den
+  Hook-Fix aus dem früheren `fix/hook-pfad-zaun`, alle B-1/B-2/B-3-Fixes, die adversariale
+  Multi-Agent-Verifikation samt Folgefixes (Wächter-Signatur, `abbrechen()`-Race, Zombie-Lauf-Lücke,
+  PDF-Sidecar-Robustheit, `GUI_EXTRA_ORIGIN`-Normalisierung) und `gui/TESTLAUF-BEFUNDE.md`.
+  `projekt/` steht hier bewusst auf dem **leeren Vorlagen-Stand** — Thesis-Inhalte gehören nicht in
+  den Feature-Branch.
+
+**Archiviert als Tag, nicht als Branch:**
+
+- `archiv/thesis-xai-lauf` — der reale End-to-End-Beweis (XAI-Testlauf 2026-07-19/20): kompletter
+  GUI-Stand plus alle Thesis-Artefakte in `projekt/` (Kapitel 2, 16 CITABLE Quellen, Register,
+  Reviews, `decisions.md`). Zugriff ohne Auschecken z. B. mit
+  `git show archiv/thesis-xai-lauf:projekt/chapters/02-grundlagen.md`.
+
+**Entfallen:** `test/thesis-xai-lauf` (→ Tag), `fix/hook-pfad-zaun` (vollständig in `gui-cockpit`),
+`claude/agentic-academic-writer-6iq2m7` (vollständig in `main`).
