@@ -85,10 +85,28 @@ export function* uebersetze(msg) {
     // Token pro Turn
     const usage = msg?.message?.usage
     if (usage) {
+      const inputRoh = usage.input_tokens || 0
+      const cacheRead = usage.cache_read_input_tokens || 0
+      const cacheCreation = usage.cache_creation_input_tokens || 0
       yield {
         art: 'usage',
-        input: (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0),
+        // ANZEIGE (Live-Zaehler, Kosten, Historie): unveraendert cache-inklusiv — das ist Absicht,
+        // die tatsaechlichen Kosten enthalten die Cache-Token.
+        input: inputRoh + cacheRead + cacheCreation,
         output: usage.output_tokens || 0,
+        // WAECHTER-GROESSE (nur fuer die Loop-/Oszillations-Erkennung in engine.mjs, NICHT fuer die
+        // Anzeige): nur reale Arbeit — uncached input plus Cache-Aufbau, aber OHNE die billigen
+        // Cache-Reads. Ein legitimer paralleler Fanout ueber grosse Sidecars liest denselben Kontext
+        // millionenfach aus dem Cache, ohne zu oszillieren; wuerden diese Reads mitgezaehlt, killte
+        // der Deckel (fuer EINEN schleifenden Agenten gedacht) einen kerngesunden 10-fach-Scan.
+        inputUncached: inputRoh + cacheCreation,
+        cacheRead,
+        // Eindeutiger Schluessel je Subagenten-Instanz: parallele Subagenten desselben Typs tragen
+        // je eine eigene parent_tool_use_id (die Task-tool_use-id, die sie gestartet hat). Der
+        // Waechter fuehrt sein Budget damit PRO Subagent statt global pro Turn — Oszillation ist ein
+        // Einzelagenten-Phaenomen, ein 10-fach-Fanout darf nicht in einen gemeinsamen Topf summiert
+        // werden. `null` (Haupt-Turn ohne Elter) landet im gemeinsamen Haupt-Budget.
+        subagent: msg?.parent_tool_use_id || null,
       }
     }
     return

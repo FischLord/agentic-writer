@@ -421,6 +421,14 @@ Browser (web/)  ──HTTP/WebSocket──>  Node-Server (server/)  ──Agent 
   `quellen-scanner`-Aufrufe und 24 sequentielle `claim-register.csv`-Edits fälschlich als Endlosschleife
   ab (Signatur war nicht inhaltsbewusst). Behoben (`stream.mjs`/`engine.mjs`, content-Hash-Signatur) und
   regressionsgetestet.
+- ✅ **Token-Deckel des Wächters entschärft (Q-5, 2026-07-24).** Der erste B-1-Fix machte nur das
+  *Wiederholungs*-Signal inhaltsbewusst; das *Token*-Signal blieb ein latenter Fehlalarm und killte im
+  echten Lauf `/scan-quellen` mit 10 großen PDFs (kumulierte `cache_read`-Token rissen den 4-Mio.-Deckel,
+  obwohl billig und ohne Oszillation). Zwei kombinierte Maßnahmen: (1) Cache-Lese-Token aus dem
+  Wächter-Budget herausgenommen — der Wächter zählt nur noch reale Arbeit (`inputUncached + output`),
+  die Kosten-/Token-**Anzeige** bleibt cache-inklusiv unverändert; (2) Budget **pro Subagent**
+  (`parent_tool_use_id`) statt global pro Turn. Deckel unverändert bei 4,0 Mio. Regressionsgetestet
+  (`engine.test.mjs`/`stream.test.mjs`). Details: `gui/BEFUNDE-echter-lauf.md` Q-5.
 
 **Seither zusätzlich bewiesen (2026-07-20, zwei Politur-Runden):**
 - ✅ **Visuelle Prüfung im echten Browser** — war lange die einzige offene „harte" Lücke (s. u.,

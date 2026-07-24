@@ -103,7 +103,7 @@ Beim Scannen bereits eine leichte Zusammenfassung/Markierung der wichtigen Stell
 erzeugen („auf Seite 3–4 finden sich diese Themen …"), damit spätere Agenten (Exzerpt, Schreib)
 schneller/gezielter arbeiten.
 
-### Q-5 [BLOCKER — Fix-Prompt separat] `/scan-quellen` bricht durch Token-Wächter ab (Fehlalarm)
+### Q-5 [BEHOBEN] `/scan-quellen` bricht durch Token-Wächter ab (Fehlalarm)
 10 echte PDFs in `projekt/sources/` abgelegt, `/scan-quellen` gestartet → nach ~3 min Abbruch mit
 Laienmeldung „lief ungewöhnlich lange … Endlosschleife". Zweiter Versuch identisch. `runs.json`
 zeigt die wahre Ursache: **Token-Deckel `MAX_TOKENS_PRO_TURN` (4,0 Mio.) überschritten** — der
@@ -111,4 +111,21 @@ zeigt die wahre Ursache: **Token-Deckel `MAX_TOKENS_PRO_TURN` (4,0 Mio.) übersc
 Turns **plus `cache_read_input_tokens`** (stream.mjs zählt Cache-Lese-Token voll als input). Kein
 inhaltlicher Fehler, keine Oszillation — legitimer paralleler Scan großer Sidecars trifft einen
 Deckel, der für *einen* schleifenden Agenten gedacht ist. Blockiert den Durchlauf.
-→ Eigener Fix-Prompt: `gui/FIX-PROMPT-scan-tokenwaechter.md`.
+
+**Fix (beide empfohlenen Maßnahmen kombiniert):**
+1. **Cache-Lese-Token aus dem Wächter-Budget herausgenommen.** `stream.mjs` liefert am usage-Ereignis
+   jetzt zusätzlich `inputUncached` (uncached input + cache_creation, **ohne** cache_read) und
+   `cacheRead`. Der Wächter zählt nur noch `inputUncached + output` als *reale Arbeit*. Die
+   Kosten-/Token-**Anzeige** (Live-Zähler, `modelUsage`, Historie) bleibt unverändert cache-inklusiv
+   (`input` unberührt) — die neuen Felder sind reine Wächter-Größen.
+2. **Budget pro Subagent statt global pro Turn.** Das usage-Ereignis trägt jetzt `subagent`
+   (= `parent_tool_use_id`, je Subagenten-Instanz eindeutig); `neuerLoopWaechter()` führt die
+   Token-Summe pro Schlüssel (Haupt-Turn unter `__haupt__`). Ein 10-fach-Fanout hat 10 getrennte
+   Budgets; ein echter Runaway *innerhalb eines* Agenten reißt den Deckel weiterhin.
+
+`MAX_TOKENS_PRO_TURN` blieb bei 4,0 Mio. (nicht bloß hochgesetzt). Regressionstests in
+`gui/server/engine.test.mjs` (Fanout mit 45 Mio. cache_read → kein Alarm; zwei Subagenten je 3 Mio.
+real → kein Alarm; ein Subagent 6 Mio. real → Alarm) und `gui/server/stream.test.mjs` (neue Felder,
+`input` bleibt cache-inklusiv). `cd gui && npm test` grün (347 Tests).
+→ Ursprünglicher Fix-Prompt: `gui/FIX-PROMPT-scan-tokenwaechter.md`. NICHT Teil dieses Fixes (bleibt
+Backlog Q-3): große Einzel-PDFs auf mehrere Scanner-Sessions splitten.

@@ -496,6 +496,95 @@ test('Waechter: 24 sequentielle, inhaltlich verschiedene Edits derselben Datei l
   assert.equal(ev.filter((e) => e.art === 'werkzeug').length, 24)
 })
 
+// ---------------------------------------------------------------- Q-5: Token-Waechter je Subagent, ohne Cache-Reads
+
+/** Eine usage-Message EINES Subagenten: parent_tool_use_id (der Task-tool_use, der ihn startete)
+ * trennt parallele Subagenten voneinander; usage traegt die Token dieses Schritts. */
+const subUsageMsg = (parentToolUseId, usage) => ({
+  type: 'assistant',
+  parent_tool_use_id: parentToolUseId,
+  message: { role: 'assistant', content: [], usage },
+})
+
+test('Q-5: paralleler Fanout mit Millionen Cache-Read-Token loest den Waechter NICHT aus', async () => {
+  // Reproduktion des Fehlalarms: 10 Subagenten (quellen-scanner) lesen grosse Sidecars, jeder liest
+  // seinen Kontext bei jedem Schritt neu aus dem Cache -> cache_read summiert sich in die Millionen,
+  // obwohl es billig ist und KEINE Oszillation vorliegt. Reale Arbeit je Subagent bleibt winzig.
+  const msgs = [initMsg('sess-fanout-token')]
+  for (let i = 0; i < 10; i++) {
+    for (let step = 0; step < 5; step++) {
+      // input_tokens/output klein (reale Arbeit), cache_read riesig (billiger Re-Read grosser Sidecars).
+      msgs.push(subUsageMsg(`toolu_scan_${i}`, { input_tokens: 2_000, cache_read_input_tokens: 900_000, output_tokens: 3_000 }))
+    }
+  }
+  msgs.push(resultMsg(false))
+  const engine = new Engine(fakeQuery(() => msgs))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen sichten' })
+  await engine.starte(run, '/scan-quellen', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  // Kumulierter cache_read = 10*5*900k = 45 Mio. -> haette den 4-Mio.-Deckel global 11x gerissen.
+  assert.equal(ende.zustand, 'FERTIG')
+  assert.equal(ev.some((e) => e.art === 'fehler'), false)
+})
+
+test('Q-5: Budget je Subagent — zwei Subagenten je knapp unter dem Deckel loesen NICHTS aus', async () => {
+  // Beide Subagenten leisten je 3 Mio. REALE Token (uncached). Global summiert waeren das 6 Mio. und
+  // der 4-Mio.-Deckel risse faelschlich. Je Subagent gebudgetet bleibt jeder unter 4 Mio. -> kein Alarm.
+  const msgs = [
+    initMsg('sess-zwei-sub'),
+    subUsageMsg('toolu_a', { input_tokens: 3_000_000, output_tokens: 0 }),
+    subUsageMsg('toolu_b', { input_tokens: 3_000_000, output_tokens: 0 }),
+    resultMsg(false),
+  ]
+  const engine = new Engine(fakeQuery(() => msgs))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen sichten' })
+  await engine.starte(run, '/scan-quellen', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal(ev.find((e) => e.art === 'lauf_ende').zustand, 'FERTIG')
+  assert.equal(ev.some((e) => e.art === 'fehler'), false)
+})
+
+test('Q-5: echte Einzelagenten-Oszillation (reale Token, EIN Subagent) loest den Waechter weiter aus', async () => {
+  // Gegenprobe: EIN Subagent verbraucht real (uncached input) unbegrenzt Token — genau das Muster,
+  // das der Deckel fangen soll. Cache-Reads sind hier NICHT im Spiel; die 2x3 Mio. sind echte Arbeit
+  // desselben Subagenten -> derselbe Budget-Schluessel -> 6 Mio. > 4 Mio. -> Abbruch.
+  const msgs = [
+    initMsg('sess-runaway'),
+    subUsageMsg('toolu_loop', { input_tokens: 3_000_000, output_tokens: 0 }),
+    subUsageMsg('toolu_loop', { input_tokens: 3_000_000, output_tokens: 0 }),
+    resultMsg(false),
+  ]
+  const engine = new Engine(fakeQuery(() => msgs))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'K', kapitel: 3 })
+  await engine.starte(run, '/kapitel 3', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const ende = ev.find((e) => e.art === 'lauf_ende')
+  assert.equal(ende.zustand, 'FEHLER')
+  assert.ok(ev.some((e) => e.art === 'fehler' && /Token-Budget/.test(e.text)))
+  assert.equal(ev.some((e) => e.art === 'ende'), false) // Abbruch VOR dem result
+})
+
+test('Q-5: cache_read allein sprengt den Deckel nicht, auch am Haupt-Turn (nur reale Arbeit zaehlt)', async () => {
+  // Selbst am Haupt-Turn (ohne parent_tool_use_id) duerfen reine Cache-Reads den Waechter nicht reissen.
+  const msgs = [
+    initMsg('sess-haupt-cache'),
+    toolMsg('Read', { file_path: 'grosse-quelle.pdf' }, { input_tokens: 1_000, cache_read_input_tokens: 5_000_000, output_tokens: 500 }),
+    textMsg('fertig'),
+    resultMsg(false),
+  ]
+  const engine = new Engine(fakeQuery(() => msgs))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test', titel: 'x' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal(ev.find((e) => e.art === 'lauf_ende').zustand, 'FERTIG')
+  assert.equal(ev.some((e) => e.art === 'fehler'), false)
+})
+
 // ---------------------------------------------------------------- Release-Review: Race/Zombie-Funde
 
 test('abbrechen() auf einen bereits FERTIG beendeten Lauf ueberschreibt den Zustand NICHT und erzeugt kein zweites lauf_ende', async () => {

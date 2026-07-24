@@ -36,7 +36,10 @@ const MAX_FORTSETZUNGEN = 6
 // Tokenverbrauch stieg von ~1,3 Mio. auf ~8,8 Mio. — MAX_FORTSETZUNGEN greift hier NICHT, weil das
 // bereits alles EIN Turn ist (der Motor bekommt gar keine Gelegenheit, zwischen Turns zu deckeln).
 // Zwei unabhaengige, fuer sich hinreichende Signale gegen genau dieses Muster:
-//   - Token-Deckel: harte Obergrenze pro Turn, deutlich ueber jedem beobachteten regulaeren Kapitel-Turn.
+//   - Token-Deckel: harte Obergrenze PRO Subagenten-Instanz (nicht global pro Turn), gemessen an der
+//     REALEN Arbeit (uncached input + output), nicht an billigen Cache-Reads. So faellt ein legitimer
+//     paralleler Fanout (10 quellen-scanner ueber grosse Sidecars, millionenfach cache_read) nicht mehr
+//     faelschlich unter den Deckel, ein echter Einzelagenten-Runaway aber weiterhin (Q-5, BEFUNDE).
 //   - Wiederholungs-Erkennung: dieselbe schreibende/aufrufende Aktion (Write/Edit einer Datei, Task an
 //     denselben Subagenten) taucht zu oft in einem gleitenden Fenster der juengsten Werkzeugaufrufe auf
 //     -> Oszillation statt Fortschritt. Lesezugriffe (Read/Grep/Glob) zaehlen bewusst nicht mit, die
@@ -44,6 +47,9 @@ const MAX_FORTSETZUNGEN = 6
 const MAX_TOKENS_PRO_TURN = 4_000_000
 const WIEDERHOLUNGS_FENSTER = 24
 const WIEDERHOLUNGS_SCHWELLE = 6
+// Budget-Schluessel fuer den Haupt-Turn (usage-Events ohne parent_tool_use_id) — vom Subagenten-
+// Budget getrennt, damit der Orchestrator nicht mit den Subagenten in einen Topf faellt.
+const HAUPT_SCHLUESSEL = '__haupt__'
 
 // Klartext-Meldungen fuer die Oberflaeche einer Nutzerin ohne Systemkenntnis (Befund 3,
 // Frontend-Review): die Diagnose-Strings oben (Token-Budget, Werkzeugaufrufe, interne Bug-ID
@@ -60,15 +66,24 @@ const TECHNISCHER_FEHLER_ANZEIGE =
 /** Beobachtet einen laufenden Turn und liefert einen Abbruchgrund, sobald Token- oder
  * Wiederholungs-Deckel ueberschritten sind — sonst null. Reiner, isoliert testbarer Zustand pro Turn. */
 function neuerLoopWaechter() {
-  let tokenSumme = 0
+  // Token-Budget PRO Subagenten-Instanz statt global pro Turn (Schluessel: ev.subagent =
+  // parent_tool_use_id; der Haupt-Turn ohne Elter faellt unter HAUPT_SCHLUESSEL). Ein 10-fach-Fanout
+  // bekommt so 10 getrennte Budgets — ein echter Runaway innerhalb EINES Agenten reisst weiterhin den
+  // Deckel, ein gesunder paralleler Scan nicht mehr. Gezaehlt wird nur REALE Arbeit (ev.inputUncached
+  // + Output), nicht die billigen Cache-Reads (siehe stream.mjs). Fehlt inputUncached (Alt-/Fake-
+  // Events, die nicht durch uebersetze() liefen), faellt es auf das cache-inklusive input zurueck.
+  const tokenSummen = new Map()
   const verlauf = []
   return function pruefe(ev) {
     if (ev.art === 'usage') {
-      tokenSumme += (ev.input || 0) + (ev.output || 0)
-      if (tokenSumme > MAX_TOKENS_PRO_TURN) {
+      const schluessel = ev.subagent || HAUPT_SCHLUESSEL
+      const real = (ev.inputUncached != null ? ev.inputUncached : ev.input || 0) + (ev.output || 0)
+      const summe = (tokenSummen.get(schluessel) || 0) + real
+      tokenSummen.set(schluessel, summe)
+      if (summe > MAX_TOKENS_PRO_TURN) {
         return (
           `Abgebrochen: Token-Budget fuer einen einzelnen Zug ueberschritten ` +
-          `(${(tokenSumme / 1e6).toFixed(1)} Mio.). Vermutlich eine Oszillationsschleife (siehe B-1).`
+          `(${(summe / 1e6).toFixed(1)} Mio.). Vermutlich eine Oszillationsschleife (siehe B-1).`
         )
       }
     } else if (ev.art === 'werkzeug') {

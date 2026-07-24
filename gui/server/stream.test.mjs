@@ -68,6 +68,37 @@ test('system/permission_denied ohne den Fix wuerde als Rauschen verschluckt (Kon
   assert.notEqual(events.length, 0, 'permission_denied darf nicht als Rauschen verschluckt werden')
 })
 
+test('usage: Anzeige `input` bleibt cache-inklusiv, Waechter-Felder trennen reale Arbeit von Cache-Reads (Q-5)', () => {
+  const [ev] = einsammeln({
+    type: 'assistant',
+    parent_tool_use_id: 'toolu_scan_3',
+    message: {
+      role: 'assistant',
+      content: [],
+      usage: { input_tokens: 2_000, cache_read_input_tokens: 900_000, cache_creation_input_tokens: 100, output_tokens: 3_000 },
+    },
+  })
+  assert.equal(ev.art, 'usage')
+  // ANZEIGE unveraendert: cache-inklusiv (2000 + 900000 + 100).
+  assert.equal(ev.input, 902_100)
+  assert.equal(ev.output, 3_000)
+  // WAECHTER-GROESSE: reale Arbeit ohne die billigen Cache-Reads (2000 + 100), NICHT die 900k reads.
+  assert.equal(ev.inputUncached, 2_100)
+  assert.equal(ev.cacheRead, 900_000)
+  // Schluessel je Subagenten-Instanz fuer das Per-Subagent-Budget.
+  assert.equal(ev.subagent, 'toolu_scan_3')
+})
+
+test('usage: Haupt-Turn ohne parent_tool_use_id traegt subagent=null', () => {
+  const [ev] = einsammeln({
+    type: 'assistant',
+    message: { role: 'assistant', content: [], usage: { input_tokens: 50, output_tokens: 10 } },
+  })
+  assert.equal(ev.subagent, null)
+  assert.equal(ev.inputUncached, 50)
+  assert.equal(ev.cacheRead, 0)
+})
+
 test('result: modelUsage wird als `modelle` normalisiert, Cache-Token zaehlen zu inputTokens', () => {
   // Dieselbe Regel wie beim usage-Ereignis der Gesamtsumme (input + cache_read + cache_creation).
   // Waeren die Cache-Token hier ausgelassen, widerspraeche die Aufschluesselung der Gesamtsumme.
