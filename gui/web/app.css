@@ -192,6 +192,13 @@ body {
 /* Offene Rueckfrage aus einem generierten Dokument (z.B. vorgaben.md) -- eigene Farbe (wie die
    Tor-Box), damit eine menschliche Entscheidung optisch nicht wie eine blosse Diskrepanz wirkt. */
 .abgleich-zeile.entscheidung { background: var(--tor-bg); color: var(--tor); }
+/* Sammel-Banner ueber mehreren offenen Rueckfragen (E-4, Testlauf-Befund) -- erscheint zusaetzlich zu
+   den einzelnen Entscheidung-Zeilen, ab der zweiten offenen Frage. */
+.abgleich-sammel {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.6rem;
+  padding: 0.6rem 0.85rem; border-radius: 8px; font-size: var(--fs-m);
+  background: var(--tor-bg); color: var(--tor);
+}
 
 /* --- Spalten --- */
 .spalten {
@@ -341,20 +348,82 @@ body {
 
 .buehne-leer { color: var(--text-leise); text-align: center; margin-top: 3rem; }
 
+/* --- Ladeindikator (F-1): sichtbar ab dem Start bis zur ersten echten Ausgabe, mittig in der Buehne
+   UND im Live-Ausgabefeld -- siehe aktualisiereLadeanzeige() in app.js. */
+.buehne-lade {
+  display: flex; flex-direction: column; align-items: center; gap: 0.75rem;
+  padding: 2.5rem 0; color: var(--text-leise); text-align: center;
+}
+.verlauf-lade {
+  display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.6rem;
+  color: var(--text-leise); font-size: var(--fs-s);
+}
+.lade-kreis {
+  width: 1.8rem; height: 1.8rem; border-radius: 50%; flex-shrink: 0;
+  border: 3px solid var(--rand); border-top-color: var(--akzent);
+  animation: lade-dreh 0.8s linear infinite;
+}
+.verlauf-lade .lade-kreis { width: 1rem; height: 1rem; border-width: 2px; }
+@keyframes lade-dreh { to { transform: rotate(360deg); } }
+
 /* --- Verlauf (Live-Stream) --- */
 .verlauf { flex: 1; overflow-y: auto; max-height: 55vh; display: flex; flex-direction: column; gap: 0.5rem; padding-right: 0.3rem; }
 .v-zeile { font-size: var(--fs-m); padding: 0.4rem 0.6rem; border-radius: 7px; }
-.v-text { background: var(--flaeche-2); white-space: pre-wrap; }
-.v-text.v-eigene { background: var(--tor-bg); color: var(--tor); font-weight: 550; }
+.v-text { background: var(--flaeche-2); }
+/* F-2/V-3: Agententext wird jetzt per rendereBlockMarkdown zu echtem Block-HTML (p/h2-h5/table/hr/ul).
+   white-space:pre-wrap galt bisher fuer die GANZE .v-text-Klasse und kollidierte damit (die
+   Zeilenumbrueche ZWISCHEN den Block-Tags im Roh-HTML erschienen sonst zusaetzlich als sichtbare
+   Leerzeilen, Hinweis von "renderer"). Pre-wrap bleibt NUR an der eigenen Chat-Echo-Zeile (.v-eigene,
+   reiner Text ohne Block-HTML) -- die anderen Block-Regeln unten regeln den Abstand selbst. */
+.v-text.v-eigene { background: var(--tor-bg); color: var(--tor); font-weight: 550; white-space: pre-wrap; }
+/* Kompakte Block-Typografie fuer Agententext im Live-Verlauf -- bewusst NICHT .lese-inhalt
+   wiederverwendet: dessen Ueberschriften/Abstaende (h2 in --fs-xxl, max-width 72ch, grosszuegiges
+   Padding) sind auf eine volle, zentrierte Leseansicht ausgelegt und wuerden die schmale, kompakte
+   Verlaufszeile sprengen. Eigene, kleinere Regeln stattdessen. */
+.v-text h2, .v-text h3, .v-text h4, .v-text h5 { margin: 0.5rem 0 0.3rem; font-size: var(--fs-l); font-weight: 650; }
+.v-text p { margin: 0 0 0.5rem; }
+.v-text p:last-child { margin-bottom: 0; }
+.v-text ul { margin: 0 0 0.5rem; padding-left: 1.2rem; }
+.v-text li { margin: 0.1rem 0; }
+.v-text blockquote {
+  margin: 0 0 0.5rem; padding: 0.3rem 0.7rem; border-left: 3px solid var(--rand); color: var(--text-leise);
+}
+.v-text hr { border: none; border-top: 1px solid var(--rand); margin: 0.5rem 0; }
+.v-text table {
+  display: block; overflow-x: auto; max-width: 100%; margin: 0 0 0.5rem;
+  border-collapse: collapse; font-size: var(--fs-s);
+}
+.v-text th, .v-text td { border: 1px solid var(--rand); padding: 0.3rem 0.5rem; text-align: left; vertical-align: top; }
+.v-text th { background: var(--flaeche); font-weight: 650; white-space: nowrap; }
 .v-fortschritt { color: var(--text-leise); font-size: var(--fs-s); display: flex; gap: 0.5rem; }
 .v-fortschritt .agent { color: var(--akzent); font-weight: 600; }
 .v-werkzeug { color: var(--text-leise); font-size: var(--fs-s); font-family: var(--mono); }
 .v-verstoss { background: var(--fehler-bg); color: var(--fehler); font-size: var(--fs-s); }
+/* Register-Drift-Warnung (T-2, engine-register) -- deutlich auffaelliger als eine gewoehnliche
+   v-verstoss-Zeile: linker Warnbalken, bei "ernst" zusaetzlich fett. Kein Reparieren-Knopf (bewusst,
+   s. app.js). */
+.v-register-warnung { border-left: 4px solid var(--fehler); font-size: var(--fs-m); }
+.v-register-warnung.ernst { font-weight: 600; }
 .v-ende {
   background: var(--gut-bg); color: var(--gut); font-size: var(--fs-m);
   display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; font-weight: 550;
 }
 .v-ende.fehler { background: var(--fehler-bg); color: var(--fehler); }
+/* Inline-Code (Befund V-2/Q-1): `` `…` `` wird von inline() zu <code> -- bisher komplett ungestylt.
+   rgba(127,127,127,…) statt einer Theme-Variable, damit der Kontrast unabhaengig davon funktioniert,
+   auf welchem Hintergrund der Code steht (--flaeche in .lese-inhalt, --flaeche-2 in .v-text, ...). */
+code {
+  font-family: var(--mono); font-size: 0.9em;
+  background: rgba(127, 127, 127, 0.18); padding: 0.05em 0.35em; border-radius: 4px;
+}
+/* Kopier-Knopf direkt neben jeder <code>-Spanne (Q-1, Testlauf-Befund: Suchstrings muehsam
+   kopierbar) -- klein und unaufdringlich, wie .quelle-korrigieren-knopf. */
+.code-kopieren {
+  display: inline-block; margin-left: 0.25rem; padding: 0 0.35rem; font-size: 0.8em;
+  background: none; border: 1px solid var(--rand); border-radius: 4px; color: var(--text-leise);
+  cursor: pointer; vertical-align: middle; line-height: 1.5;
+}
+.code-kopieren:hover { background: var(--flaeche-2); color: var(--text); }
 
 /* --- Tor-Box --- */
 .tor-box {
@@ -407,6 +476,10 @@ body {
   padding: 0.6rem; font-family: var(--font); font-size: var(--fs-m);
   background: var(--flaeche); color: var(--text); resize: vertical; margin-bottom: 0.75rem;
 }
+/* V-4: Warnhinweis, wenn "Aenderungen anfordern" ohne Beschreibung versucht wird, plus die dauerhafte
+   Erklaerung des Unterschieds zu "Besprechen" -- beides direkt unter dem Kommentarfeld. */
+.tor-hinweis-fehler { margin: -0.4rem 0 0.6rem; color: var(--fehler); font-size: var(--fs-s); font-weight: 600; }
+.tor-hilfe { margin: -0.3rem 0 0.75rem; color: var(--text-leise); font-size: var(--fs-xs); }
 .tor-knoepfe { display: flex; gap: 0.6rem; flex-wrap: wrap; }
 
 /* Knöpfe: primär = weiter, sekundär = normaler Alternativweg (NICHT rot — kein Datenverlust) */
@@ -421,6 +494,11 @@ body {
 .knopf-still { background: transparent; color: var(--text-leise); border-color: transparent; }
 .knopf-still:hover { color: var(--text); }
 .knopf:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Sofortiges Feedback DIREKT am Aktionsknopf (E-2, Testlauf-Befund) -- ergaenzt die dezente
+   #lauf-anzeige oben rechts, die im Testlauf leicht uebersehen wurde. Gilt einheitlich fuer jeden
+   Aktions-Knopf (.tat, .kapitel-knopf, .knopf, ...): aktion() setzt/entfernt diese Klasse selbst,
+   unabhaengig von der jeweiligen Basis-Optik. */
+button.laedt { opacity: 0.6; cursor: progress; }
 
 /* --- Chat-Zeile --- */
 .chat-zeile { display: flex; gap: 0.6rem; margin-top: 0.9rem; align-items: flex-end; }
@@ -476,12 +554,40 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
 .status-VERWORFEN { background: var(--fehler-bg); color: var(--fehler); }
 .quelle-warnung { color: var(--fehler); font-size: var(--fs-xs); }
 
+/* --- Upload-Verwaltung (E-1): Dateien-Liste + Loeschen je Upload-Kategorie --- */
+.upload-dateien { margin-top: 0.4rem; }
+.upload-dateien-label { margin: 0.6rem 0 0.3rem; font-size: var(--fs-xs); color: var(--text-leise); font-weight: 600; }
+.upload-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.upload-liste-zeile {
+  display: flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0.5rem;
+  background: var(--flaeche-2); border-radius: 6px; font-size: var(--fs-xs);
+}
+.upload-liste-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-liste-groesse { color: var(--text-leise); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.upload-liste-leer { color: var(--text-leise); font-size: var(--fs-xs); margin: 0.2rem 0; }
+/* Unaufdringlicher Loeschen-Knopf, analog .quelle-korrigieren-knopf. */
+.upload-loeschen-knopf {
+  flex-shrink: 0; background: none; border: 1px solid var(--rand); color: var(--text-leise);
+  border-radius: 6px; width: 1.5rem; height: 1.5rem; padding: 0; cursor: pointer; font-size: var(--fs-xs);
+  display: grid; place-items: center;
+}
+.upload-loeschen-knopf:hover { background: var(--flaeche); color: var(--fehler); border-color: var(--fehler); }
+/* Erfolgs-/Fehlerhinweis direkt neben dem Upload-Knopf (E-1: bisher stilles Gelingen, alert() nur
+   bei Fehler). Verschwindet bei Erfolg von selbst wieder (s. ladeHoch()); der Fehlerfall bleibt
+   stehen, bis der naechste Versuch ihn ersetzt. */
+.upload-hinweis { margin-left: 0.5rem; font-size: var(--fs-xs); font-weight: 600; }
+.upload-hinweis-erfolg { color: var(--gut); }
+.upload-hinweis-fehler { color: var(--fehler); }
+
 .dokumente-liste { display: flex; flex-direction: column; gap: 0.4rem; }
 .dok-zeile {
   display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.6rem;
   background: var(--flaeche-2); border-radius: 7px; font-size: var(--fs-s);
 }
 .dok-zeile a { color: var(--akzent); text-decoration: none; margin-left: auto; font-weight: 600; }
+/* "Ansehen"-Knopf soll wie die Build-"Oeffnen"-Links rechtsbuendig stehen (D-1, Testlauf-Befund) --
+   vorher hatte nur der <a>-Link margin-left:auto, der button.tat-Knopf klebte am Label. */
+.dok-zeile .tat { margin-left: auto; }
 
 /* --- Overlays --- */
 .overlay {
@@ -518,6 +624,11 @@ textarea::placeholder, input::placeholder { color: var(--text-leise); opacity: 1
      sollen die volle, jetzt breitere Overlay-Breite nutzen (Nutzer-Befund: Tabellen brauchten Platz). */
   max-width: none;
 }
+
+/* --- Gesammelte Klaerung mehrerer offener Rueckfragen (E-4) --- */
+.sammel-klaerung-felder { display: flex; flex-direction: column; gap: 0.9rem; margin: 0.75rem 1.2rem; }
+.sammel-klaerung-feld label { display: block; font-weight: 600; margin-bottom: 0.35rem; }
+.sammel-klaerung-knoepfe { margin: 0 1.2rem 1rem; }
 
 /* --- Quelle korrigieren --- */
 .quelle-korrigieren-form {

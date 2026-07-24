@@ -335,6 +335,37 @@ Nicht-Empfehlungen festgehalten, damit sie nicht erneut erwogen werden.
 
 Suite jetzt bei **341 GUI-Tests** grün, dazu 18 Gate-, 36 Sidecar- und 26 Hook-Tests.
 
+**Update (2026-07-24, Behebungsdurchgang zum echten Durchlauf — Branch `fix/befunde-echter-lauf`,
+Details je Befund in `gui/BEFUNDE-echter-lauf.md`):** 16 Befunde des echten Nachspiel-Durchlaufs behoben
+plus ein dabei neu gefundener Defekt. Suite von 347 auf **429 GUI-Tests** gewachsen, alle grün, kein
+Regress. Vier parallele Teammates mit disjunktem Datei-Eigentum (Renderer, Oberfläche, Motor+Register,
+Upload-Server); jedes durfte einen Befund begründet anders lösen oder verwerfen.
+
+Die zwei inhaltlich schwersten Punkte:
+1. **Das Wahrheits-Register kann keine Zeile mehr still verlieren (T-2).** Der Agenten-Schreibweg
+   (`/scan-quellen`, `/pruefe-quellen`) schreibt roh per LLM-Edit am `serialisiereCsv`-Apparat vorbei;
+   die Verlust-Mechanik wurde **reproduziert** (ein unterminiertes Anführungszeichen in einer
+   kommareichen Notiz zieht die Folgezeile ins Notizfeld — die Datei bleibt lesbar, eine Quelle ist weg;
+   der Schutz in `projekt.mjs` greift nur bei einem Quote *mitten* im Feld). Gebaut: Schnappschuss des
+   Registers beim Laufstart, Vergleich nach dem **sauberen** Lauf-Ende, laute Meldung im Cockpit.
+   Verworfen wurde der im Katalog vorgeschlagene PDF↔Zeile-Guard (hätte nach jedem Lauf jede frisch
+   hochgeladene PDF gemeldet). **Grundgesetz 3 gewahrt:** es wird nichts zurückgeschrieben und der
+   Vorher-Stand nur *zitiert* — ein Beleg über einen Dateizustand, keine Aussage über eine Quelle.
+   Bewusst **kein** „Zeile wiederherstellen"-Knopf.
+2. **Die Token-Übersicht geht wieder auf (T-1).** Fehlgeschlagene Läufe trugen Tokens bei, aber ohne
+   Modell/Kosten. Gelöst an der Quelle über einen Restposten `__ohne_zuordnung__` („ohne
+   Modell-Zuordnung"): Differenz zweier gemessener Zahlen, ausdrücklich nicht auf die bekannten Modelle
+   verteilt. Ein Bestandstest wurde dafür bewusst umgeschrieben statt ergänzt.
+
+Neu gefunden und behoben: `engine.mjs::starte()` rief ein nicht existierendes `weiterPruefer()` — heute
+unerreichbar, aber ein kaputtes Sicherheitsnetz (der Kommentar beschrieb es als Fallback nach
+Serverneustart). Ebenfalls neu: die eigentliche zweite Ursache hinter der stehengebliebenen Fehlerbox
+(V-5) — sie hing als Deko-HTML im Verlauf und wurde beim „Schließen" nie aus dem DOM entfernt.
+
+Nicht angefasst (bewusst außerhalb des Auftrags): G-1, Q-2, Q-3, Q-4, R-1, V-6, F-4, F-7, E-3.
+**Noch offen an diesem Durchgang:** keine Live-Verifikation im echten Browser — abgesichert ist alles
+über Regressionstests, die Oberflächenänderungen sind noch nicht am laufenden Cockpit angesehen worden.
+
 ---
 
 ## 3. Architektur (wie es funktioniert)

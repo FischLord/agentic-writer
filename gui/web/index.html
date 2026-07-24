@@ -71,6 +71,14 @@
             <div id="buehne-status" class="buehne-status"></div>
           </div>
 
+          <!-- Ladeindikator: sichtbar ab dem Start eines Laufs bis zur ersten echten Ausgabe (F-1,
+               Testlauf-Befund) -- vorher blieb die Buehne bis zum naechsten 'zustand'-Broadcast auf
+               "Bereit" stehen, obwohl im Hintergrund laengst ein Lauf gestartet war. -->
+          <div id="buehne-lade" class="buehne-lade" aria-live="polite" hidden>
+            <span class="lade-kreis" aria-hidden="true"></span>
+            <p>Die Agenten arbeiten schon. Die erste Antwort kommt gleich.</p>
+          </div>
+
           <!-- Tor-Entscheidung: erscheint, wenn ein Lauf an einem Tor wartet -->
           <div id="tor-box" class="tor-box" role="region" aria-live="assertive" aria-label="Entscheidung erforderlich" hidden>
             <div class="tor-marke" id="tor-marke">TOR</div>
@@ -78,12 +86,23 @@
             <!-- Strukturierte Aufschluesselung (nur TOR 3: der Claim-Evidence-Plan) -->
             <div id="tor-plan" class="tor-plan" hidden></div>
             <div id="tor-dokumente" class="tor-dokumente"></div>
-            <textarea id="tor-kommentar" class="tor-kommentar" placeholder="Optionale Anmerkung, z. B. was geändert werden soll"></textarea>
+            <textarea id="tor-kommentar" class="tor-kommentar" placeholder="Anmerkung (optional beim Freigeben; bei „Änderungen anfordern" bitte angeben, was geändert werden soll)"></textarea>
+            <!-- V-4 (Testlauf-Befund): "Aenderungen anfordern" ohne Beschreibung ist eine blinde
+                 Ablehnung -- der Hinweis erscheint nur, wenn genau das versucht wird. -->
+            <p id="tor-ablehnen-hinweis" class="tor-hinweis-fehler" role="alert" aria-live="assertive" hidden>Beschreib kurz, was geändert werden soll, sonst weiß der Agent nicht, was zu tun ist.</p>
+            <p class="tor-hilfe">„Änderungen anfordern" schickt deinen Text an den Agenten, der die Stelle danach überarbeitet. Für ein offenes Gespräch (z. B. Rückfragen) nutze stattdessen „Ich will das besprechen".</p>
             <div class="tor-knoepfe">
               <button id="tor-frei" class="knopf knopf-primaer">Freigeben und weiter</button>
               <button id="tor-ablehnen" class="knopf knopf-sekundaer">Änderungen anfordern</button>
               <button id="tor-besprechen" class="knopf knopf-still">Ich will das besprechen</button>
             </div>
+          </div>
+
+          <!-- Ladeindikator im Live-Ausgabefeld (F-1) -- eigenes Element statt in #verlauf selbst, weil
+               dessen innerHTML an mehreren Stellen (neuer Lauf, Reconnect) komplett geleert wird. -->
+          <div id="verlauf-lade" class="verlauf-lade" hidden>
+            <span class="lade-kreis" aria-hidden="true"></span>
+            <span>Warte auf die erste Antwort …</span>
           </div>
 
           <!-- Live-Verlauf des Laufs -->
@@ -117,6 +136,11 @@
                Karte) -- sonst wirkt das Recherche-Thema kaum vorhanden (Testlauf-Befund). -->
           <div id="quellen-aktionen" class="quellen-aktionen"></div>
           <ul id="quellen-liste" class="quellen-liste"></ul>
+          <!-- Rohe Upload-Verwaltung (E-1, Testlauf-Befund: kein Feedback nach Upload, keine
+               Uebersicht, kein Entfernen) -- getrennt von der Register-Liste oben, damit "abgelegt,
+               aber noch nicht gesichtet" nicht mit "im Register erfasst" verwechselt wird. -->
+          <p class="upload-dateien-label">Hochgeladene PDF-Dateien</p>
+          <div id="quelle-upload-dateien" class="upload-dateien" data-kind="quelle"></div>
         </div>
 
         <div class="karte" id="dokumente-karte">
@@ -272,6 +296,25 @@
         <div class="tor-knoepfe">
           <button id="qk-speichern" class="knopf knopf-primaer">Speichern</button>
           <button id="qk-abbrechen" class="knopf knopf-still">Abbrechen</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gesammelte Klaerung mehrerer offener Rueckfragen (E-4, Testlauf-Befund): EIN Formular, EINMAL
+         absenden statt je Frage ein eigener Lauf, der die Ansicht wegraeumt. Server-Aktion bleibt
+         unveraendert (aktion({was:'vorgaben-klaeren', frage, antwort}), genau ein Paar) -- die Antworten
+         werden hier clientseitig zu EINER klar lesbaren Nachricht kombiniert. -->
+    <div id="sammel-klaerung-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="sammel-klaerung-titel" hidden>
+      <div class="overlay-box gross">
+        <div class="overlay-kopf">
+          <h3 id="sammel-klaerung-titel">Offene Rückfragen beantworten</h3>
+          <button id="sammel-klaerung-schliessen" class="icon-knopf" aria-label="Schließen">✕</button>
+        </div>
+        <p class="overlay-hilfe">Beantworte alle offenen Rückfragen in einem Schritt. Deine Antworten gehen gemeinsam in einem einzigen Vorgang an das System.</p>
+        <div id="sammel-klaerung-felder" class="sammel-klaerung-felder"></div>
+        <div class="tor-knoepfe sammel-klaerung-knoepfe">
+          <button id="sammel-klaerung-absenden" class="knopf knopf-primaer">Absenden</button>
+          <button id="sammel-klaerung-abbrechen" class="knopf knopf-still">Abbrechen</button>
         </div>
       </div>
     </div>

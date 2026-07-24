@@ -4,9 +4,38 @@
 > Bachelorarbeit Grundschulpädagogik, systematisches Review zu kooperativem Lernen).
 > Zweck: Backlog. Fixen erfolgt NACH dem Durchlauf, nicht mittendrin. Neue Befunde unten anhängen.
 
+## Stand 2026-07-24 — Behebungsdurchgang auf `fix/befunde-echter-lauf`
+
+16 Katalog-Befunde behoben (plus ein neu gefundener), je mit Regressionstest (vorher rot, nachher
+grün). `cd gui && npm test`:
+**429/429 grün** (Baseline vor dem Durchgang: 347 — also 82 neue Tests, kein Regress).
+
+| behoben | offen (bewusst nicht angefasst) |
+|---|---|
+| E-1, E-2, E-4, F-1, F-2, F-3, D-1, D-2, Q-1, T-1, T-2, V-1, V-2, V-3, V-4, V-5 **+ N-1** (neu gefunden) | G-1, Q-2, Q-3, Q-4, R-1, V-6, F-4, F-7, E-3 |
+
+Arbeitsweise: vier parallele Teammates mit disjunktem Datei-Eigentum (Renderer / Oberfläche /
+Motor+Register / Upload-Server), jedes mit eigener Diagnose und ausdrücklicher Erlaubnis, einen Befund
+anders zu lösen oder zu verwerfen. Drei Befunde wurden dadurch **anders gelöst als im Katalog
+vorgeschlagen** — nachzulesen jeweils unter dem Befund: T-2 (Schnappschuss-Vergleich statt PDF↔Zeile-Guard),
+T-1 (an der Quelle statt display-seitig, inkl. bewusst umgeschriebenem Bestandstest), F-2/V-3 (kein
+Cross-Event-Puffer, weil es auf dieser Ebene kein Zeichen-Delta-Streaming gibt).
+Zwei Defekte fanden sich erst beim Beheben: **N-1** (`weiterPruefer` existierte nicht) und die zweite
+Ursache hinter **V-5** (Fehlerbox-HTML wurde nie aus dem DOM entfernt).
+
 ## Setup / Einrichtung
 
-### E-1 [OFFEN] Upload gibt kein Feedback + keine Dateiübersicht + kein Entfernen
+### E-1 [BEHOBEN 2026-07-24] Upload gibt kein Feedback + keine Dateiübersicht + kein Entfernen
+**Fix:** Server: `GET /api/uploads?kind=…` (Name + Größe) und `POST /api/upload-loeschen {kind,name}`
+in `gui/server/index.mjs`. Client: Dateiliste mit Löschen an jedem Upload-Punkt der Setup-Checkliste
+(unabhängig vom „erledigt"-Status) plus eigene Sektion „Hochgeladene PDF-Dateien" in der Quellen-Karte;
+Inline-Hinweis `✓ Hochgeladen` / `✕ <Klartext>` statt verworfener Erfolgsantwort.
+Zäune: `istUnterhalb` + `istReserviertesZiel` wie beim Upload, zusätzlich **kein Verzeichnistrenner im
+Namen** (roh UND nach `decodeURIComponent`) — sonst hätte `kind=leitfaden` (Ziel = Projektwurzel) über
+`sources/x.pdf` an der CITABLE-Sperre vorbei löschen können. CITABLE-Quellen: 409, nur lesend über
+`readQuellen()` geprüft. Löschen während eines laufenden/wartenden Vorgangs: 409 (ein Agent könnte die
+Datei gerade lesen). Tests in `index.test.mjs` inkl. vier Pfad-Ausbruchsvarianten → 403 + Datei nachweislich
+unangetastet.
 Beim Hochladen der Leitfaden-Dokumente (Schritt „Vorgaben"):
 - Kein Feedback, ob der Upload erfolgreich war oder fehlschlug.
 - Der Nutzer sieht nicht direkt, **welche** Dateien **wo** liegen.
@@ -14,7 +43,10 @@ Beim Hochladen der Leitfaden-Dokumente (Schritt „Vorgaben"):
 **Idee:** nach Upload eine kleine Liste der abgelegten Dateien (Name + Ort) mit Lösch-Knopf und
 klarer Erfolgs-/Fehlermeldung.
 
-### E-2 [OFFEN] „Einlesen" startet ohne sofortiges Start-Feedback
+### E-2 [BEHOBEN 2026-07-24] „Einlesen" startet ohne sofortiges Start-Feedback
+**Fix:** `aktion(body, ausloeser)` bekam einen optionalen zweiten Parameter: der auslösende Knopf wird
+gesperrt, zeigt „Wird gestartet …" und die Klasse `.laedt`, alles im `finally` zurückgesetzt. An allen
+persistenten Aktionsknöpfen verdrahtet, nicht nur bei „Einlesen".
 Nach dem Klick auf „Einlesen" ist nicht direkt sichtbar, dass etwas läuft — die Lauf-Anzeige oben
 rechts ist dezent und leicht zu übersehen. Optik an sich gut, aber es braucht ein sofortiges
 „die Agenten starten gerade"-Feedback am Ort der Aktion (nicht nur oben rechts).
@@ -26,7 +58,13 @@ könnte dadurch verunsichert werden oder „aus Versehen etwas kaputt machen". K
 Frage ist, ob es einen Schutz/eine Beruhigung braucht (z. B. Hinweis „läuft bereits in einem anderen
 Fenster", sekundäre Tabs nur-lesend, o. Ä.).
 
-### E-4 [OFFEN] Klärungen einzeln statt gesammelt + fehlender Kontext je Feld
+### E-4 [BEHOBEN 2026-07-24] Klärungen einzeln statt gesammelt + fehlender Kontext je Feld
+**Fix (rein clientseitig, bewusste Entscheidung):** Ab zwei offenen Entscheidungen erscheint
+„Alle gemeinsam beantworten" → ein Overlay mit einem Feld je Frage, die Frage als `<label>` darüber
+(Idee 2 miterledigt). Ein Absenden kombiniert alle Paare zu EINER Nachricht und startet EINEN Lauf über
+die bestehende Aktion `vorgaben-klaeren`. `aktionen.mjs`/`index.mjs` blieben unangetastet — die Aktion
+nimmt weiterhin genau ein `frage`/`antwort`-Paar entgegen. Bei genau einer offenen Frage bleibt der alte
+Einzelweg unverändert.
 Mehrere offene Rückfragen aus `vorgaben.md` (hier: 3 Stück). Aktueller Ablauf: „Klären" öffnet ein
 Chatfeld, der Lauf arbeitet (ok), danach verschwindet die Klär-Zeile **und der Live-Chat** wieder.
 - **Idee 1:** alle Klärungen **gesammelt** beantworten (ein Formular, einmal absenden) statt je einen
@@ -36,18 +74,26 @@ Chatfeld, der Lauf arbeitet (ok), danach verschwindet die Klär-Zeile **und der 
 
 ## Forschungsfrage (TOR 1) & Gliederung (TOR 2)
 
-### F-1 [OFFEN] Kein Ladeindikator, bis die erste Antwort kommt
+### F-1 [BEHOBEN 2026-07-24] Kein Ladeindikator, bis die erste Antwort kommt
+**Fix:** `#buehne-lade` (mittiger Ring) und `#verlauf-lade` (im Live-Ausgabefeld), gesteuert von
+`aktualisiereLadeanzeige()` — sichtbar, solange ein Lauf läuft/gestartet wird und der Verlaufspuffer
+noch leer ist. `renderBuehne()` bekam zusätzlich einen Zweig für „Klick raus, aktiverRun noch nicht
+gesetzt" (zeigte vorher fälschlich „Bereit").
 Nach „Vorschlag erarbeiten" (Themenfeld) UND nach „Gliederung entwerfen" ist wieder unklar, ob etwas
 passiert, bis die erste Ausgabe eintrifft.
 **Idee:** ein rotierender Ladekreis mittig in der Bühne, bis die erste Antwort da ist; zusätzlich die
 Lauf-Anzeige direkt im Live-Ausgabefeld auf Höhe des „Bereit" auf der gegenüberliegenden Seite.
 
-### F-2 [OFFEN] Live-Ausgabe zeigt halbfertiges Markdown
+### F-2 [BEHOBEN 2026-07-24] Live-Ausgabe zeigt halbfertiges Markdown
+**Fix:** siehe V-3 (gemeinsam gelöst).
 Im Live-Verlauf erscheint teils gerendertes, teils rohes Markdown — v. a. Überschriften (`###`,
 `##`, `####`) und Trennlinien (`---`) werden nicht konvertiert. Tritt bei Forschungsfrage UND
 Gliederung auf. (Der zeilenweise `inline`-Renderer deckt Block-Elemente wie Überschriften/HR nicht ab.)
 
-### F-3 [OFFEN] „… ansehen"-Knopf zeigt TBD-Vorlage vor der Freigabe
+### F-3 [BEHOBEN 2026-07-24] „… ansehen"-Knopf zeigt TBD-Vorlage vor der Freigabe
+**Fix:** Variante „ausblenden" gewählt. `dokumenteFuerTor()` zeigt „Forschungsfrage/Gliederung ansehen"
+nur noch, wenn `p.setup.forschungsfrage` bzw. `.gliederung` true ist (serverseitiges `istAusgefuellt()`,
+also kein TBD mehr) — nutzt ein vorhandenes verlässliches Signal statt neuer Logik.
 In der TOR-1-Ansicht öffnet „Forschungsfrage ansehen" ein Dokument voller `TBD`. Grund: der
 `forschungsfrage`-Agent ist read-only und schreibt nichts; `forschungsfrage.md` wird erst NACH der
 Freigabe (durch die Engine) mit echtem Inhalt gefüllt — vorher steht die leere Vorlage drin. Gleiches
@@ -65,11 +111,18 @@ zu klein. Höher/größer machen (bzw. auto-wachsend).
 
 ## Übergreifend / Dokumente / Token
 
-### D-1 [OFFEN] „Ansehen"-Knöpfe im Dokumente-Reiter nicht rechtsbündig
+### D-1 [BEHOBEN 2026-07-24] „Ansehen"-Knöpfe im Dokumente-Reiter nicht rechtsbündig
+**Fix:** `.dok-zeile .tat { margin-left: auto }` analog zum bereits vorhandenen `.dok-zeile a`.
+Der Test prüft den CSS-Quelltext per Regex (linkedom rechnet kein Layout) — am Test ausdrücklich als
+„kein Layout-Test" gekennzeichnet.
 Die „Ansehen"-Knöpfe hinter Vorgaben/Forschungsfrage (später mehr) sollten rechtsbündig sein, dann
 stehen sie gleichauf.
 
-### D-2 [OFFEN] Token-Anzeige: Einheitenwechsel k → M
+### D-2 [BEHOBEN 2026-07-24] Token-Anzeige: Einheitenwechsel k → M
+**Fix:** `formatiereTokens(n)` in `gui/web/token-historie.mjs`: unter 1000 exakt, ab 1000 „k" mit einer
+Nachkommastelle, ab 1 Mio. „M". Ersetzt die zweimal duplizierte Formel `(n/1000).toFixed(0)` in app.js
+und behebt nebenbei, dass alles unter 500 Token als „0k" erschien. Grenzfall 999999 wird zu „1.0M"
+statt „1000.0k".
 Sehr große Token-Zahlen werden unhandlich. Ab einer Schwelle von `k` auf `M` umstellen.
 
 ### R-1 [OFFEN / Nutzer-Wunsch] Wichtige Zitierstile im Repo mitliefern
@@ -81,7 +134,11 @@ braucht, muss dann noch manuell ran.
 
 ## Quellen / Recherche / Scan
 
-### Q-1 [OFFEN] Suchstrings schwer kopierbar
+### Q-1 [BEHOBEN 2026-07-24] Suchstrings schwer kopierbar
+**Fix:** Backticks werden jetzt als `<code>` gerendert (V-2) und im „Ansehen"-Overlay hängt
+`fuegeCodeKopierKnoepfeEin()` an JEDE `<code>`-Spanne einen Kopier-Knopf mit kurzem `✓`-Feedback.
+Bewusst auf alle Dokumente verallgemeinert statt nur auf `suchauftraege.md` — deckt die Quellen-Landkarte
+gleich mit ab.
 Die Suchaufträge sind nur über den Dokumente-Reiter in der Markdown-Ansicht von `suchauftraege.md`
 einsehbar. Die Suchstrings stehen zwar in Backticks, sind aber nicht hervorgehoben, nicht markiert,
 nicht einzeln/freistehend → mühsam zu kopieren. **Idee:** Suchstrings einzeln, hervorgehoben, mit
@@ -171,7 +228,18 @@ Frontmatter, voller ID wegen Reproduzierbarkeit): `quellen-scanner`, `recherchep
 `final-qa`. **Nicht Haiku** für den Scanner (entscheidet mit; hat im XAI-Lauf aus dem Gedächtnis
 „gescannt"). Senkt Kosten und Kapazitätsverbrauch des Scans ~2–2,5×.
 
-### T-1 [OFFEN] Token-Übersicht: Gesamt-Tokens ≫ Summe der Modell-Zeilen
+### T-1 [BEHOBEN 2026-07-24] Token-Übersicht: Gesamt-Tokens ≫ Summe der Modell-Zeilen
+**Fix (an der Quelle, nicht display-seitig):** `_trackKosten` schreibt über `mitRestgroesse(summe)` einen
+Pseudo-Modellschlüssel `__ohne_zuordnung__` (exportiert als `OHNE_ZUORDNUNG`), der die Differenz zwischen
+Gesamtsumme und zugeordneten Modellzeilen trägt. Die Restgröße ist die Subtraktion zweier **gemessener**
+Zahlen, keine Schätzung, und wird ausdrücklich NICHT auf die bekannten Modelle verteilt — welches Modell
+sie verbrannt hat, weiß niemand. Kein Rest → keine Zeile. Anzeige: „ohne Modell-Zuordnung", bewusst OHNE
+den Zusatz „(abgebrochene Läufe)" aus der Idee unten, weil derselbe Posten auch bei einem SDK ohne
+`modelUsage` entsteht.
+**Bewusst umgeschriebener Bestandstest:** Der Test „Eintrag trägt gar kein `modelle`-Feld" war für sich
+schlüssig (nichts erfinden, was das SDK nicht lieferte), hat aber genau diesen Befund erzeugt. Neue Regel:
+nicht zuordenbarer Verbrauch wird BENANNT statt weggelassen. Ein bloß ergänzter Test hätte zwei
+widersprüchliche Verträge in derselben Datei stehen lassen.
 Beobachtet: „Insgesamt 14583k Token · 12,46 $", aber Modell-Zeilen nur Opus 4181k + Haiku 5k =
 4186k. **Kosten-Seite stimmt** (12,45 + 0,01 = 12,46), **Token-Seite nicht** (Δ ≈ 10.400k). Ursache:
 `engine.mjs::_trackKosten` schreibt bei `lauf_ende` **auch für fehlgeschlagene Läufe** einen
@@ -182,29 +250,56 @@ Modell-Aufschlüsselung auf. Wirkt widersprüchlich und **verschleiert die real 
 **Idee:** eine Rest-/„ohne Modell-Zuordnung (abgebrochene Läufe)"-Zeile zeigen, damit die
 Modell-Aufschlüsselung sichtbar zur Gesamtsumme aufgeht.
 
-### V-1 [OFFEN] Quellen-Register-Ansicht ist rohe CSV
+### V-1 [BEHOBEN 2026-07-24] Quellen-Register-Ansicht ist rohe CSV
+**Fix:** `rendereCsvTabelle(text)` in `render-markdown.mjs` mit eigenem RFC-4180-Parser (bewusst NICHT
+der `parseCsv` aus projekt.mjs — das ist Server-Code, das Modul läuft im Browser). `zeigeDatei()` erkennt
+`.csv` analog zu `.md`. Gequotete kommareiche Felder bleiben eine Zelle; fehlende Zellen werden auf
+Kopfzeilenbreite aufgefüllt, damit krumme Zeilen die Spalten nicht verschieben.
 „Quellen-Register ansehen" zeigt `quellen-register.csv` als **rohen Text** (keine Tabelle, keine
 Struktur, kaum lesbar). CSV im „Ansehen"-Overlay als echte `<table>` rendern (analog zu den bereits
 gerenderten Markdown-Tabellen).
 
-### V-2 [OFFEN] Inline-Code in Backticks nicht hervorgehoben (Landkarte etc.)
+### V-2 [BEHOBEN 2026-07-24] Inline-Code in Backticks nicht hervorgehoben (Landkarte etc.)
+**Fix:** `inline()` zieht Backtick-Spannen zuerst über einen eigenen Platzhalter heraus (`\x01N\x01`,
+kollisionsfrei zu den `\0`-Beleg-Platzhaltern), rendert dann Fett/Kursiv und setzt den Code zuletzt
+zurück — Code-Inhalt wird dadurch nicht zusätzlich als Fett/Kursiv interpretiert. Styling als globale
+`code`-Regel mit `rgba()`-Hintergrund, damit es auf allen Flächen (`.lese-inhalt` wie `.v-text`) trägt.
 Die Quellen-Landkarte ist an sich gut, aber Text in `` `…` `` (Backticks) wird nicht als Code
 hervorgehoben. Betrifft auch Suchstrings (vgl. Q-1). Inline-Code-Rendering im Markdown-Renderer
 ergänzen/hervorheben.
 
-### V-3 [OFFEN] Live-Verlauf rendert keine Block-Elemente (Tabellen, Überschriften, HR)
+### V-3 [BEHOBEN 2026-07-24] Live-Verlauf rendert keine Block-Elemente (Tabellen, Überschriften, HR)
+**Fix:** Der Block-Kern von `rendereKapitel()` wurde in eine private Funktion extrahiert und als
+`rendereBlockMarkdown(text)` exportiert (zustandslos, ohne Claim-/Zitat-Kontext); HR-Erkennung ergänzt —
+die zog `rendereKapitel` gleich mit, wo `---` vorher fälschlich als `<p>---</p>` erschien. Der Live-Verlauf
+nutzt ihn statt des zeilenweisen `inline()`.
+**Wichtig für später:** Es gibt auf dieser Ebene KEIN Zeichen-Delta-Streaming — `stream.mjs` Z. 59-64 gibt
+pro fertigem Text-Content-Block genau ein `text`-Ereignis mit vollständigem Text aus. Deshalb wird pro
+Ereignis einzeln gerendert statt über Ereignisse hinweg zu akkumulieren; eine Akkumulation hätte den
+Baseline-Test zur seq-Idempotenz (zwei Ereignisse → zwei Zeilen) gebrochen, ohne etwas zu gewinnen.
+`.v-text` verlor dafür das pauschale `white-space: pre-wrap` (kollidierte mit echten Block-Tags) und hat
+jetzt eigene kompakte Blockregeln — bewusst nicht `.lese-inhalt`, das ist auf volle Leseansicht ausgelegt.
 Tabellen im Live-Ausgabefenster erscheinen als **rohes Markdown** (`|`-Zeichen). Der Live-Verlauf
 nutzt nur den zeilenweisen `inline`-Renderer — Block-Elemente (Tabellen, `##`-Überschriften, `---`)
 fehlen. Erweitert F-2.
 
-### V-4 [OFFEN] Sichtungs-Knöpfe „Bestätigen / Änderungen anfordern / Besprechen" — Unterschied unklar
+### V-4 [BEHOBEN 2026-07-24] Sichtungs-Knöpfe „Bestätigen / Änderungen anfordern / Besprechen" — Unterschied unklar
+**Fix:** „Änderungen anfordern" verlangt jetzt eine Beschreibung im Kommentarfeld; leer → Hinweis statt
+Senden (keine blinde Ablehnung mehr). Ein Dauertext `.tor-hilfe` erklärt den Unterschied zu „Besprechen",
+der Platzhalter des Kommentarfelds wurde angepasst.
 Am Sichtungs-Halt: `tor-frei`=„Bestätigen" (freigeben, weiter), `tor-ablehnen`=„Änderungen anfordern"
 (`torEntscheidung(false)` → Agent überarbeitet), `tor-besprechen`=„Besprechen" (öffnet das Chatfeld).
 Nutzer-Befund: Unterschied zwischen „Änderungen anfordern" und „Besprechen" nicht erkennbar.
 **Idee:** „Änderungen anfordern" sollte ein Textfeld öffnen (WAS ändern), sonst ist es eine blinde
 Ablehnung; die Abgrenzung zum freien „Besprechen"-Chat sichtbar machen.
 
-### V-5 [OFFEN] Stehengebliebene Fehlerbox überlebt Reload UND späteren Erfolg
+### V-5 [BEHOBEN 2026-07-24] Stehengebliebene Fehlerbox überlebt Reload UND späteren Erfolg
+**Fix:** Ein `ueberholt`-Check wird rein aus `zustand.runs` abgeleitet (Liste ist newest-first): steht ein
+neuerer Lauf gleicher `art` vor dem Fehllauf, gilt der Fehler als überholt — unabhängig von
+`letzterFehlerRunId`, das reload-unsicher ist und bleibt. Deshalb überlebt die Box einen Reload nicht mehr.
+**Zweite Ursache, im Katalog nicht erkannt:** Die Box hing als Deko-HTML in `#verlauf`, ohne je im
+`verlaufPuffer` zu stecken — beim „Schließen" wurde sie nie wirklich aus dem DOM entfernt. Ein Tracker
+`gescheitertBoxAktivFuer` räumt sie jetzt auf.
 Ein FEHLER-Scan hinterlässt die „✕ Quellen sichten wurde nicht abgeschlossen"-Box; sie bleibt nach
 Browser-Reload stehen und wird auch durch einen **späteren erfolgreichen** gleichartigen Lauf nicht
 gelöscht (erst ein anderer Lauf-Typ ließ sie verschwinden). Bezug: der F5-Endscreen-Fix war laut
@@ -221,7 +316,7 @@ unbedienbar; beim systematischen Review ist dieses Protokoll aber Pflichtinhalt 
 **Idee:** ein einfaches „Suche protokollieren"-Formular (eine Zeile pro Suche) in der Quellen-Karte,
 das an `search-log.md` anhängt.
 
-### T-2 [OFFEN / ernst] Agenten-Schreibweg ins Register kann still eine Zeile verlieren
+### T-2 [BEHOBEN 2026-07-24 / war ernst] Agenten-Schreibweg ins Register kann still eine Zeile verlieren
 Beim Re-Scan fiel auf: `quellen-register.csv` hatte nur **9 statt 10 Zeilen** — die Zeile
 `janker2014` (human-bestätigt VERWORFEN, in `decisions.md`/Landkarte/status.md) war **still verloren**.
 Eingegrenzt: der **serverseitige** Korrektur-Weg (`register-schreiben.mjs`) ist robust (RFC-4180-
@@ -236,3 +331,64 @@ bricht `validate-citations.py` *nicht* (kein `[@key]` verweist darauf) → er bl
 erkannt und die Zeile faithful rekonstruiert. **Idee:** Agenten-Registerschreibungen über einen
 validierten Weg (wie `serialisiereCsv`) leiten und/oder einen **deterministischen Integritäts-Guard**
 (jede PDF ↔ genau eine Zeile) nach jedem Scan/Prüf-Lauf laufen lassen, statt auf das LLM-Auge zu bauen.
+
+**Fix (2026-07-24) — anders gelöst als die Idee oben:**
+Die **Verlust-Mechanik wurde reproduziert**, nicht nur vermutet: Ein rohes Write mit einem
+**unterminierten Anführungszeichen** in einer kommareichen Notiz lässt `parseCsv` die FOLGENDE
+Registerzeile ins Notizfeld hineinziehen. Die Datei bleibt syntaktisch lesbar, eine Quelle ist trotzdem
+weg. Der Schutz in `projekt.mjs` Z. 104-118 greift nur bei einem Quote MITTEN im Feld, nicht bei einem
+am Feldanfang. Genau das ist als Regressionstest festgehalten.
+
+*Verworfen:* der PDF ↔ Zeile-Guard aus der Idee. `readQuellen().verwaisteDateien` meldet jede frisch
+hochgeladene, noch nicht gescannte PDF — nach jedem Lauf, unabhängig von dessen Art. Das ist der Prototyp
+einer Meldung, die man nach drei Tagen wegklickt, und fällt damit unter die eigene Regel „ein Gate, das
+gute Läufe kaputtmacht, wird abgeschaltet statt repariert".
+
+*Gebaut:* Der Motor liest in `starte()` einen **synchronen** Schnappschuss des Registers (synchron, weil
+ein `await` zwischen `aktiv`-Check und Turn-Start ein Doppelklick-Fenster aufgerissen hätte) und vergleicht
+ihn nach dem Lauf. Neuer Abschnitt „Integrität des Registers" in `register-schreiben.mjs`
+(`registerSchnappschuss`, `liesRegisterSchnappschussSync`, `vergleicheRegister` (rein, ohne I/O),
+`pruefeRegisterDrift`, `beschreibeBefunde`) mit fünf Befundarten: verschwundene Quelle (namentlich),
+unerklärte Zeilenzahl, doppelter Schlüssel, Feld mit Umbruch, weggefallene Spalte. Auswertung in
+`engine.mjs::_pruefeRegisterDrift()`. Das Cockpit rendert die Meldung als auffällige Warnbox
+(`pruefung: 'register'`, `schwere`, strukturiertes `befunde`-Array).
+
+*Grundgesetz 3 gewahrt:* Es wird **nichts** zurückgeschrieben, nur gemeldet — und der Vorher-Stand wird
+**zitiert**, nicht rekonstruiert. Die tragende Unterscheidung: das ist ein Beleg über einen vergangenen
+**Dateizustand**, keine Aussage über eine **Quelle**. Kein Autor, kein Jahr, kein Titel wird ergänzt oder
+plausibel gemacht. Deshalb gibt es bewusst auch **keinen „Zeile wiederherstellen"-Knopf**, obwohl der
+Vorher-Stand technisch vorliegt: der Stand vor dem Lauf ist nicht zwingend der Stand, den der Mensch
+jetzt will. Melden ja, entscheiden nein.
+
+*Invarianten:* Die Prüfung hängt in DERSELBEN seriellen Schreibkette wie `korrigiereQuelle` (jetzt
+`inSchreibkette(fn)` benannt, Semantik unverändert), kann also nie in ein halbes Lesen-Prüfen-Schreiben
+hineinsehen. Sie läuft an genau EINER der fünf `lauf_ende`-Stellen — dem sauberen Ende, nach
+`runs.beenden(FERTIG)` und nur ohne `letzterFehler`. Ausgeschlossen damit: Tor-Pause, Fortsetzungs-Turn,
+Wächter-Abbruch, Exception, `abbrechen()`. Der Lauf bleibt FERTIG, nichts wird blockiert.
+
+*Falschalarm-Risiko gering:* gemeldet wird nur Verschwinden, nie Ändern oder Hinzufügen. Der häufigste
+Lauf überhaupt (`/scan-quellen` hängt Zeilen an) und jeder Statuswechsel mit kommareicher Notiz lösen
+nichts aus (je ein eigener Test hält das fest). `feld_mit_umbruch` ist auf `hinweis` heruntergestuft:
+allein nur ein Verdacht, zusammen mit einem Verlust dessen Erklärung.
+
+**Bewusst offengelassene Lücke:** Nach einem ABGESTÜRZTEN Lauf wird nicht geprüft (Invariante), und der
+nächste Lauf nimmt seinen Schnappschuss vom bereits gedrifteten Stand — ein Verlust innerhalb eines
+Fehllaufs bleibt unentdeckt. Den Schnappschuss über einen Fehllauf hinweg mitzuschleppen würde genau die
+Halbfertig-Zustände melden, vor denen die Invariante warnt. Abwägung: Fehlalarm teurer als die Lücke.
+
+## Neu gefunden während der Behebung
+
+### N-1 [BEHOBEN 2026-07-24] `weiterPruefer()` in `engine.mjs` existierte nicht
+Beim Arbeiten an T-1/T-2 aufgefallen: `engine.mjs::starte()` rief `torPruefer || weiterPruefer()` auf —
+diese Funktion gab es im Modul nicht und sie war auch nicht importiert. Heute unerreichbar (der einzige
+Aufrufer übergibt immer einen Prüfer), aber ein sofortiger `ReferenceError`, sobald `starte()` ohne dritten
+Parameter aufgerufen wird. Der Kommentar darüber beschrieb den Fallback ausdrücklich als Netz nach
+Serverneustart — es war also kein toter Code, sondern ein **kaputtes Sicherheitsnetz**.
+**Fix:** `torPruefer || torPrueferFuer(run)` (Import war vorhanden), wie es `torEntscheidung()` bereits
+richtig machte. Der Kommentar war selbst Teil des Fehlers und wurde mitkorrigiert: die
+Neustart-Wiederherstellung läuft gar nicht über `starte()`, sondern über `_sichereTorPruefer()` in
+`torEntscheidung()`/`nachricht()`.
+**Warum der Test mehr prüft als „kein Absturz":** Die andere denkbare Lesart — ein wörtlicher
+„weiter"-Prüfer, der immer `null` liefert — hätte den Lauf an KEINEM menschlichen Tor mehr anhalten lassen
+und ihn still auf FERTIG enden lassen. Das wäre kein Komfortverlust, sondern eine Verletzung von
+Grundgesetz 4. Der Regressionstest prüft deshalb, dass der rekonstruierte Prüfer wirklich TOR 1 stellt.

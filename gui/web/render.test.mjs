@@ -33,6 +33,16 @@ before(async () => {
   }
   global.fetch = async () => ({ ok: true, json: async () => ({}) })
   global.FormData = class { append() {} }
+  // navigator.clipboard existiert im Test-Setup nicht (Node kennt teils ein leeres globales
+  // navigator ohne clipboard) -- Q-1 (Kopier-Knopf) braucht einen Stub. defineProperty statt direkter
+  // Zuweisung, falls Node bereits ein nicht ueberschreibbares globales navigator mitbringt.
+  if (typeof global.navigator === 'object' && global.navigator !== null) {
+    Object.defineProperty(global.navigator, 'clipboard', {
+      value: { writeText: async () => {} }, configurable: true, writable: true,
+    })
+  } else {
+    global.navigator = { clipboard: { writeText: async () => {} } }
+  }
   global.WebSocket = class {
     constructor() { letzterWS = this; this.readyState = 1 }
     send() {}
@@ -271,6 +281,39 @@ test('Lauf am Tor: Tor-Box erscheint mit Frage und Knoepfen', () => {
   assert.match(dom.getElementById('tor-dokumente').textContent, /Argumentationsplan ansehen/)
 })
 
+// F-3 (Testlauf-Befund): "Forschungsfrage ansehen" (TOR 1) / "Gliederung ansehen" (TOR 2) oeffnete
+// vor der Freigabe die leere TBD-Vorlage -- der jeweilige Agent ist read-only, die Engine befuellt
+// die Datei erst NACH der Freigabe. p.setup.forschungsfrage/.gliederung sagt bereits verlaesslich
+// (istAusgefuellt() serverseitig), ob echter Inhalt drinsteht -- der Knopf darf vorher gar nicht
+// erst erscheinen.
+test('F-3: "ansehen"-Knopf an TOR 1/TOR 2 erscheint erst, wenn die Datei echten Inhalt hat (kein TBD)', () => {
+  const p = leererProjekt()
+  p.setup = { ...p.setup, forschungsfrage: false, gliederung: false }
+  const runTor1 = { id: 'r1', art: 'forschungsfrage', titel: 'Forschungsfrage', zustand: 'WARTET_AUF_TOR', tor: 1, torFrage: 'Bitte pruefen.' }
+  speise({ projekt: p, runs: [runTor1] })
+  assert.ok(
+    !dom.getElementById('tor-dokumente').textContent.includes('Forschungsfrage ansehen'),
+    'Knopf darf vor der Freigabe nicht erscheinen -- die Datei ist noch die leere TBD-Vorlage',
+  )
+
+  p.setup = { ...p.setup, forschungsfrage: true }
+  speise({ projekt: p, runs: [runTor1] })
+  assert.match(
+    dom.getElementById('tor-dokumente').textContent,
+    /Forschungsfrage ansehen/,
+    'Knopf erscheint, sobald die Datei echten Inhalt hat (z.B. erneute Sichtung nach vorheriger Freigabe)',
+  )
+
+  const p2 = leererProjekt()
+  p2.setup = { ...p2.setup, gliederung: false }
+  const runTor2 = { id: 'r2', art: 'gliederung', titel: 'Gliederung', zustand: 'WARTET_AUF_TOR', tor: 2, torFrage: 'Bitte pruefen.' }
+  speise({ projekt: p2, runs: [runTor2] })
+  assert.ok(
+    !dom.getElementById('tor-dokumente').textContent.includes('Gliederung ansehen'),
+    'dasselbe gilt fuer TOR 2 / gliederung.md',
+  )
+})
+
 test('laufender Zustand: Puls-Status, keine Tor-Box', () => {
   const p = leererProjekt()
   const runs = [{ id: 'run_2', art: 'scan-quellen', titel: 'Quellen sichten', zustand: 'LAEUFT', tor: null }]
@@ -326,6 +369,37 @@ test('Regression: live mitverfolgter Fehllauf haengt Buehnen-Titel nicht dauerha
     dom.getElementById('buehne-titel').textContent,
     'Bereit',
     'darf nicht auf dem laengst erledigten Fehllauf haengen bleiben, nachdem ein spaeterer Lauf erfolgreich war',
+  )
+})
+
+// V-5 (Testlauf-Befund): eine stehengebliebene Fehlerbox ueberlebte bisher einen Browser-Reload UND
+// einen spaeteren erfolgreichen Lauf desselben Typs -- weil "gesehen" nur ueber letzterFehlerRunId
+// (In-Memory, beim echten Reload weg) bzw. live-mitverfolgtes Ende erkannt wurde. Ein neuerer Lauf
+// DESSELBEN Typs (unabhaengig vom Ausgang) muss die Box unabhaengig davon zuruecksetzen -- rein aus
+// zustand.runs abgeleitet, nicht aus einem Session-Flag, damit es auch einen Reload uebersteht.
+test('V-5: Fehlerbox verschwindet, sobald ein neuerer Lauf desselben Typs startet -- auch ohne Schliessen-Klick', () => {
+  const p = leererProjekt()
+  const fehlerRun = {
+    id: 'run_v5_fehler', art: 'scan-quellen', titel: 'Quellen sichten', zustand: 'FEHLER',
+    fehlerAnzeige: 'Es ist ein technischer Fehler aufgetreten.', tor: null,
+  }
+  speise({ projekt: p, runs: [fehlerRun] })
+  assert.match(dom.getElementById('verlauf').textContent, /nicht abgeschlossen/, 'Fehlerbox erscheint zunaechst')
+
+  // Ein neuerer Lauf DESSELBEN Typs erscheint (newest-first in zustand.runs, s. runs.mjs::unshift) --
+  // noch waehrend er laeuft, ohne "Schliessen"-Klick und ohne dass letzterFehlerRunId je fuer diesen
+  // Fehllauf gesetzt wurde (kein Reconnect-Fall, keine Session-Interaktion).
+  const neuerLauf = { id: 'run_v5_neu', art: 'scan-quellen', titel: 'Quellen sichten', zustand: 'LAEUFT', tor: null }
+  speise({ projekt: p, runs: [neuerLauf, fehlerRun] })
+  assert.equal(dom.getElementById('buehne-titel').textContent, 'Quellen sichten', 'zeigt den neuen laufenden Vorgang')
+
+  // Der neue Lauf ist ERFOLGREICH beendet (kein aktiver Lauf mehr) -- die alte Fehlerbox bleibt
+  // verschwunden, sie ist durch den neueren Lauf ueberholt, unabhaengig vom Ausgang.
+  speise({ projekt: p, runs: [{ ...neuerLauf, zustand: 'FERTIG' }, fehlerRun] })
+  assert.equal(dom.getElementById('buehne-titel').textContent, 'Bereit')
+  assert.ok(
+    !dom.getElementById('verlauf').textContent.includes('nicht abgeschlossen'),
+    'bleibt nach dem Erfolg verschwunden -- kein Wiederaufleben des alten Fehlers',
   )
 })
 
@@ -591,6 +665,53 @@ test('TOR-Entscheidung: Kommentar und Box bleiben bei Netzwerkfehler erhalten', 
   }
 })
 
+// V-4 (Testlauf-Befund): "Aenderungen anfordern" und "Ich will das besprechen" waren nicht
+// unterscheidbar -- "Aenderungen anfordern" liess sich bisher OHNE jede Beschreibung abschicken
+// (blinde Ablehnung). Jetzt verlangt der Knopf eine Beschreibung im Kommentarfeld, sonst erscheint
+// ein Hinweis statt zu senden.
+test('V-4: "Änderungen anfordern" verlangt eine Beschreibung, statt blind abzulehnen', async () => {
+  const urspruenglichesFetch = global.fetch
+  let torBody = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/tor')) {
+      torBody = JSON.parse(opt.body)
+      return { ok: true, json: async () => ({}) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    const runs = [{ id: 'run_ablehnen', art: 'kapitel', titel: 'Kapitel 4', kapitel: 4, zustand: 'WARTET_AUF_TOR', tor: 4, torFrage: 'Bitte freigeben.' }]
+    speise({ projekt: p, runs })
+
+    dom.getElementById('tor-kommentar').value = ''
+    dom.getElementById('tor-ablehnen').click()
+    assert.equal(torBody, null, 'ohne Beschreibung darf keine Ablehnung gesendet werden')
+    assert.equal(dom.getElementById('tor-ablehnen-hinweis').hidden, false, 'Hinweis muss erscheinen')
+    assert.equal(dom.getElementById('tor-box').hidden, false, 'Box bleibt offen, es ist keine blinde Ablehnung')
+
+    dom.getElementById('tor-kommentar').value = 'Bitte den Absatz zu XY praezisieren.'
+    dom.getElementById('tor-ablehnen').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.ok(torBody, 'mit Beschreibung wird gesendet')
+    assert.equal(torBody.freigegeben, false)
+    assert.equal(torBody.kommentar, 'Bitte den Absatz zu XY praezisieren.')
+    assert.equal(dom.getElementById('tor-ablehnen-hinweis').hidden, true, 'Hinweis verschwindet wieder')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('V-4: Tor-Box erklärt den Unterschied zwischen "Änderungen anfordern" und "Besprechen"', () => {
+  const p = leererProjekt()
+  const runs = [{ id: 'run_hilfe', art: 'kapitel', titel: 'Kapitel 4', kapitel: 4, zustand: 'WARTET_AUF_TOR', tor: 4, torFrage: 'Bitte freigeben.' }]
+  speise({ projekt: p, runs })
+  const text = dom.getElementById('tor-box').textContent
+  assert.match(text, /Änderungen anfordern.*Agenten/s, 'erklaert, dass Aenderungen anfordern an den Agenten geht')
+  assert.match(text, /Besprechen|offenes Gespräch/i, 'grenzt sich vom freien Besprechen-Chat ab')
+})
+
 // Regressionstest zu Finding 6: der "Jetzt sichten"-Knopf im Diskrepanz-Banner muss die vom Server
 // vorgeschlagene Aktion (a.aktion) ausloesen, nicht hartkodiert "scan-quellen".
 test('Diskrepanz-Banner: Aktions-Knopf nutzt die vorgeschlagene Aktion statt hartkodiert scan-quellen', async () => {
@@ -632,6 +753,155 @@ test('Leitfaden-Upload erlaubt mehrere Dateien (Einrichtung-Checkliste und Naech
   assert.equal(naechsterSchrittInput.multiple, true)
 })
 
+// E-1 (Testlauf-Befund): Upload gab kein Feedback, ob er erfolgreich war oder fehlschlug. Ein
+// erfolgreicher Upload muss jetzt einen sichtbaren Hinweis direkt am Knopf zeigen (nicht stillschweigend
+// gelingen), ein fehlgeschlagener einen Klartext-Hinweis statt eines generischen alert()-Popups.
+test('E-1: Upload zeigt einen sichtbaren Erfolgshinweis direkt am Knopf, kein stilles Gelingen', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad, opt) => {
+    const s = String(pfad)
+    if (s.includes('/api/upload?')) return { ok: true, json: async () => ({ ok: true }) }
+    if (s.includes('/api/uploads')) return { ok: true, json: async () => ({ ok: true, kind: 'leitfaden', dateien: [] }) }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    speise({ projekt: p, runs: [] })
+
+    const label = dom.querySelector('#setup input[type="file"]').closest('label')
+    const inp = label.querySelector('input[type="file"]')
+    inp.files = [{ name: 'leitfaden.pdf' }]
+    inp.dispatchEvent(new window.Event('change'))
+    await new Promise((r) => setTimeout(r, 0))
+
+    const hinweis = label.nextElementSibling
+    assert.ok(hinweis && hinweis.classList.contains('upload-hinweis-erfolg'), 'Erfolgshinweis muss direkt neben dem Knopf stehen')
+    assert.match(hinweis.textContent, /Hochgeladen/)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('E-1: fehlgeschlagener Upload zeigt Klartext direkt am Knopf statt eines generischen alert()', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    const s = String(pfad)
+    if (s.includes('/api/upload?')) return { ok: false, json: async () => ({ fehler: 'Datei ist zu groß (max. 20 MB).' }) }
+    if (s.includes('/api/uploads')) return { ok: true, json: async () => ({ ok: true, kind: 'leitfaden', dateien: [] }) }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    speise({ projekt: p, runs: [] })
+
+    const label = dom.querySelector('#setup input[type="file"]').closest('label')
+    const inp = label.querySelector('input[type="file"]')
+    const alertsVorher = gesendete.length // gesendete ist modulweiter Zustand ueber alle Tests hinweg
+    inp.files = [{ name: 'riesig.pdf' }]
+    inp.dispatchEvent(new window.Event('change'))
+    await new Promise((r) => setTimeout(r, 0))
+
+    const hinweis = label.nextElementSibling
+    assert.ok(hinweis && hinweis.classList.contains('upload-hinweis-fehler'))
+    assert.match(hinweis.textContent, /Datei ist zu groß/, 'die konkrete Server-Fehlermeldung muss im Klartext erscheinen')
+    assert.equal(gesendete.length, alertsVorher, 'kein zusaetzliches alert() bei vorhandenem Ankerpunkt')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// E-1: "der Nutzer sieht nicht direkt, welche Dateien wo liegen" + "es fehlt eine Moeglichkeit, eine
+// hochgeladene Datei wieder zu entfernen". Die Einrichtung-Checkliste zeigt jetzt je Upload-Kategorie
+// die abgelegten Dateien mit Groesse und einem Loeschen-Knopf (GET /api/uploads?kind=...).
+test('E-1: Einrichtung-Checkliste zeigt abgelegte Dateien mit Groesse und Loeschen-Knopf', async () => {
+  const urspruenglichesFetch = global.fetch
+  let geloescht = null
+  global.fetch = async (pfad, opt) => {
+    const s = String(pfad)
+    if (s.includes('/api/uploads?kind=leitfaden')) {
+      return { ok: true, json: async () => ({ ok: true, kind: 'leitfaden', dateien: [{ name: 'leitfaden.pdf', groesse: 234_000 }] }) }
+    }
+    if (s.includes('/api/upload-loeschen')) {
+      geloescht = JSON.parse(opt.body)
+      return { ok: true, json: async () => ({ ok: true }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  const urspruenglichesConfirm = global.confirm
+  global.confirm = () => true
+  try {
+    const p = leererProjekt()
+    speise({ projekt: p, runs: [] })
+    await new Promise((r) => setTimeout(r, 0)) // renderUploadListe laedt asynchron
+
+    const zeile = dom.querySelector('.upload-liste-zeile')
+    assert.ok(zeile, 'Dateizeile muss erscheinen')
+    assert.match(zeile.textContent, /leitfaden\.pdf/)
+    assert.match(zeile.textContent, /228\.5 KB|0\.2 MB/, 'Dateigroesse muss menschenlesbar erscheinen')
+
+    const delBtn = zeile.querySelector('.upload-loeschen-knopf')
+    assert.ok(delBtn, 'Loeschen-Knopf muss existieren')
+    delBtn.click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.deepEqual(geloescht, { kind: 'leitfaden', name: 'leitfaden.pdf' })
+  } finally {
+    global.fetch = urspruenglichesFetch
+    global.confirm = urspruenglichesConfirm
+  }
+})
+
+// E-1: leere Kategorie darf nicht wie eine kaputte/leere Flaeche wirken.
+test('E-1: leere Datei-Liste zeigt "Noch keine Datei abgelegt."', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/uploads')) return { ok: true, json: async () => ({ ok: true, kind: 'csl', dateien: [] }) }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    await new Promise((r) => setTimeout(r, 0))
+    const zeile = [...dom.querySelectorAll('#setup li')].find((z) => z.textContent.includes('Zitierstil'))
+    assert.match(zeile.querySelector('.upload-dateien').textContent, /Noch keine Datei abgelegt/)
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// E-1 (WICHTIG, s. Team-Auftrag): alle vier Fehlerfaelle beim Loeschen (400/403/404/409) muessen im
+// Klartext ankommen. Der 409-Fall (ein Lauf laeuft/wartet) ist der haeufigste im Alltag und darf
+// nicht wie ein Defekt wirken.
+test('E-1: Loeschen-Fehler (409, "laeuft/wartet gerade") erscheint im Klartext, nicht als Defekt', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    const s = String(pfad)
+    if (s.includes('/api/uploads?kind=quelle')) {
+      return { ok: true, json: async () => ({ ok: true, kind: 'quelle', dateien: [{ name: 'mueller2020.pdf', groesse: 500 }] }) }
+    }
+    if (s.includes('/api/upload-loeschen')) {
+      return { ok: false, json: async () => ({ fehler: '„Quellen sichten" wartet gerade auf deine Entscheidung. Bitte erst dort freigeben oder ablehnen — danach laesst sich wieder loeschen.' }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  const urspruenglichesConfirm = global.confirm
+  global.confirm = () => true
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    await new Promise((r) => setTimeout(r, 0))
+
+    const delBtn = dom.querySelector('#quelle-upload-dateien .upload-loeschen-knopf')
+    assert.ok(delBtn, 'Loeschen-Knopf fuer Quelle-Uploads muss existieren')
+    delBtn.click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const alertNachricht = gesendete.find((g) => g.alert && g.alert.includes('wartet gerade auf deine Entscheidung'))
+    assert.ok(alertNachricht, 'die konkrete 409-Meldung des Servers muss im Klartext erscheinen')
+  } finally {
+    global.fetch = urspruenglichesFetch
+    global.confirm = urspruenglichesConfirm
+  }
+})
+
 // Regressionstest zu einem Testlauf-Befund: es gab keine dauerhafte Stelle, um vorgaben.md/
 // forschungsfrage.md & Co. spaeter wieder einzusehen -- die "ansehen"-Links standen nur innerhalb
 // der Tor-Box, die nach der Tor-Entscheidung sofort verschwindet, und "Vorgaben einlesen" ist gar
@@ -660,6 +930,26 @@ test('Dokumente-Karte zeigt dauerhafte Ansehen-Links fuer Grunddokumente', async
   } finally {
     global.fetch = urspruenglichesFetch
   }
+})
+
+// D-1 (Testlauf-Befund): die "Ansehen"-Knoepfe im Dokumente-Reiter klebten am Label, waehrend die
+// Build-"Oeffnen"-Links (.dok-zeile a) bereits rechtsbuendig standen (margin-left:auto). Beide sollen
+// gleichauf rechtsbuendig stehen. linkedom berechnet kein echtes CSS-Layout (kein <link>-Fetch, keine
+// Kaskade) -- computed style laesst sich hier also nicht sinnvoll pruefen; stattdessen wird die
+// tatsaechliche CSS-Regel im Quelltext verifiziert, analog zum bestehenden a-Selektor.
+//
+// ACHTUNG, falls dieser Test spaeter als Vorlage dient: das ist bewusst KEIN Layout-/Rendering-Test
+// (kein getComputedStyle, keine echte Darstellung) -- er prueft nur, dass die passende CSS-Regel im
+// Quelltext STEHT. Er waere z.B. gruen, wenn ein Tippfehler in einer ganz anderen, nie geladenen
+// Klasse die Zeichenkette zufaellig erzeugte. Fuer echtes Layout braeuchte es einen echten Browser
+// (z.B. Chrome DevTools MCP / Playwright), was fuer diesen Test-Rahmen bewusst nicht betrieben wird.
+test('D-1: "Ansehen"-Knopf im Dokumente-Reiter ist per CSS rechtsbuendig wie die Build-"Oeffnen"-Links', () => {
+  const css = fs.readFileSync(path.join(here, 'app.css'), 'utf8')
+  assert.match(
+    css,
+    /\.dok-zeile\s+\.tat\s*\{[^}]*margin-left:\s*auto/,
+    'CSS muss den .tat-Knopf in .dok-zeile rechtsbuendig ausrichten, analog zu .dok-zeile a',
+  )
 })
 
 // Regressionstest zu einem strukturell wichtigen Testlauf-Befund: "OFFEN — bitte bestätigen"-
@@ -778,6 +1068,110 @@ test('Diskrepanz-Banner: "Abbrechen" schliesst das Antwortformular ohne zu sende
   assert.equal(zeile.querySelector('.klaerung-form'), null)
 })
 
+// E-4 (Testlauf-Befund): mehrere offene Rueckfragen aus vorgaben.md wurden bisher einzeln beantwortet
+// -- "Klären" oeffnete je Frage einen eigenen Chat und startete je einen eigenen Lauf, der die Ansicht
+// wegraeumte. Ab der zweiten offenen Frage muss ein Sammel-Weg erscheinen: EIN Formular mit einem
+// Feld je Frage (samt der konkreten Rueckfrage als Kontext), EINMAL absenden -> EIN Lauf. Die
+// Server-Aktion (aktion({was:'vorgaben-klaeren', frage, antwort})) bleibt unveraendert (Entscheidung
+// des Leads) -- die Antworten werden hier zu einer kombinierten, klar lesbaren Nachricht zusammengefasst.
+test('E-4: mehrere offene Rueckfragen erscheinen gesammelt mit einem Formular, Kontext pro Feld', async () => {
+  const urspruenglichesFetch = global.fetch
+  let gesendeterBody = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/aktion')) {
+      gesendeterBody = JSON.parse(opt.body)
+      return { ok: true, json: async () => ({ ok: true, run: { id: 'r', titel: 'Vorgaben-Fragen klären' } }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.abgleich = [
+      { art: 'entscheidung', text: 'Zitierstil final: DGPs oder APA 7?', pfad: 'projekt/vorgaben.md' },
+      { art: 'entscheidung', text: 'Deckblatt nach Vorlage X oder Y?', pfad: 'projekt/vorgaben.md' },
+      { art: 'entscheidung', text: 'Anhang mit oder ohne Rohdaten?', pfad: 'projekt/vorgaben.md' },
+    ]
+    speise({ projekt: p, runs: [] })
+
+    const sammelBtn = dom.querySelector('.abgleich-sammel .tat')
+    assert.ok(sammelBtn, 'Sammel-Knopf muss ab der zweiten offenen Frage erscheinen')
+    assert.match(dom.querySelector('.abgleich-sammel').textContent, /3.*offene/i)
+    sammelBtn.click()
+    assert.equal(dom.getElementById('sammel-klaerung-overlay').hidden, false)
+
+    const felder = [...dom.querySelectorAll('#sammel-klaerung-felder .sammel-klaerung-feld')]
+    assert.equal(felder.length, 3, 'ein Feld je offener Frage')
+    assert.match(felder[0].textContent, /Zitierstil final/, 'die konkrete Rueckfrage steht ueber dem Feld')
+    assert.match(felder[1].textContent, /Deckblatt/)
+    assert.match(felder[2].textContent, /Rohdaten/)
+
+    felder[0].querySelector('textarea').value = 'APA 7'
+    felder[1].querySelector('textarea').value = 'Vorlage X'
+    felder[2].querySelector('textarea').value = 'Ohne Rohdaten'
+    dom.getElementById('sammel-klaerung-absenden').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.equal(gesendeterBody.was, 'vorgaben-klaeren', 'ein einziger Lauf, dieselbe Server-Aktion wie beim Einzel-Weg')
+    assert.match(gesendeterBody.antwort, /Zitierstil final[\s\S]*APA 7/, 'Antwort ist erkennbar der richtigen Frage zugeordnet')
+    assert.match(gesendeterBody.antwort, /Deckblatt[\s\S]*Vorlage X/)
+    assert.match(gesendeterBody.antwort, /Rohdaten[\s\S]*Ohne Rohdaten/)
+    assert.equal(dom.getElementById('sammel-klaerung-overlay').hidden, true, 'Overlay schliesst nach dem Absenden')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('E-4: Sammel-Knopf erscheint NICHT bei nur einer offenen Rueckfrage (Einzel-Weg bleibt unveraendert)', () => {
+  const p = leererProjekt()
+  p.abgleich = [{ art: 'entscheidung', text: 'Nur eine Frage?', pfad: 'projekt/vorgaben.md' }]
+  speise({ projekt: p, runs: [] })
+  assert.equal(dom.querySelector('.abgleich-sammel'), null, 'bei genau einer Frage bleibt es beim Einzel-Weg')
+  // Der bestehende Einzel-Weg ("Klären" direkt in der Zeile) muss unveraendert funktionieren.
+  const zeile = dom.querySelector('.abgleich-zeile.entscheidung')
+  assert.ok([...zeile.querySelectorAll('.tat')].some((b) => b.textContent === 'Klären'))
+})
+
+test('E-4: Sammelformular verlangt alle Antworten, bevor abgesendet wird', async () => {
+  const urspruenglichesFetch = global.fetch
+  let aufgerufen = false
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/aktion')) aufgerufen = true
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.abgleich = [
+      { art: 'entscheidung', text: 'Frage A', pfad: 'projekt/vorgaben.md' },
+      { art: 'entscheidung', text: 'Frage B', pfad: 'projekt/vorgaben.md' },
+    ]
+    speise({ projekt: p, runs: [] })
+    dom.querySelector('.abgleich-sammel .tat').click()
+
+    // Nur die erste Frage beantwortet, die zweite bleibt leer.
+    dom.querySelectorAll('#sammel-klaerung-felder textarea')[0].value = 'Antwort A'
+    dom.getElementById('sammel-klaerung-absenden').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    assert.equal(aufgerufen, false, 'ohne vollstaendige Antworten darf kein Lauf gestartet werden')
+    assert.equal(dom.getElementById('sammel-klaerung-overlay').hidden, false, 'Overlay bleibt offen')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('E-4: Sammelformular "Abbrechen" schliesst ohne zu senden', () => {
+  const p = leererProjekt()
+  p.abgleich = [
+    { art: 'entscheidung', text: 'Frage A', pfad: 'projekt/vorgaben.md' },
+    { art: 'entscheidung', text: 'Frage B', pfad: 'projekt/vorgaben.md' },
+  ]
+  speise({ projekt: p, runs: [] })
+  dom.querySelector('.abgleich-sammel .tat').click()
+  assert.equal(dom.getElementById('sammel-klaerung-overlay').hidden, false)
+  dom.getElementById('sammel-klaerung-abbrechen').click()
+  assert.equal(dom.getElementById('sammel-klaerung-overlay').hidden, true)
+})
+
 // Regressionstest zu einem Testlauf-Befund: Stilprofil ist laut CLAUDE.md kein Tor
 // (starteForschungsfrage() haengt serverseitig nicht davon ab), war im Cockpit aber faktisch
 // erzwungen -- die einzige Stelle, die das Forschungsfrage-Overlay oeffnet, stand hinter Vorgaben
@@ -877,6 +1271,96 @@ test('Regression: Lauf-Anzeige bleibt waehrend der gesamten Laufzeit sichtbar, n
   }
 })
 
+// F-1 (Testlauf-Befund): nach "Vorschlag erarbeiten"/"Gliederung entwerfen" war unklar, ob ueberhaupt
+// etwas passiert, bis die erste echte Ausgabe eintraf -- die Buehne blieb bis zum naechsten
+// 'zustand'-Broadcast auf "Bereit" stehen. Ein Ladeindikator muss ab dem Klick (noch vor der
+// Server-Antwort) sowohl mittig in der Buehne als auch im Live-Ausgabefeld erscheinen und erst
+// verschwinden, sobald echte Ausgabe im Verlauf steht.
+test('F-1: Ladeindikator in Buehne und Live-Ausgabefeld erscheint sofort und verschwindet bei der ersten echten Ausgabe', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/aktion')) {
+      return { ok: true, json: async () => ({ ok: true, run: { id: 'run_lade', titel: 'Gliederung entwerfen' } }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    p.setup = { vorgaben: true, stilprofil: true, csl: true, referenceDocx: false, stilreferenzen: ['a.md'], forschungsfrage: true, gliederung: false }
+    p.status.tore = [
+      { nummer: 1, freigegeben: true, datum: '2026-07-01' },
+      { nummer: 2, freigegeben: false, datum: null },
+      { nummer: 3, freigegeben: false, datum: null },
+      { nummer: 4, freigegeben: false, datum: null },
+    ]
+    speise({ projekt: p, runs: [] })
+
+    const btn = dom.querySelector('#naechster-schritt-knopf button')
+    btn.click() // noch VOR der Server-Antwort
+
+    assert.equal(dom.getElementById('buehne-lade').hidden, false, 'Ladeindikator muss sofort in der Buehne erscheinen')
+    assert.equal(dom.getElementById('verlauf-lade').hidden, false, 'Ladeindikator muss sofort im Live-Ausgabefeld erscheinen')
+
+    await new Promise((r) => setTimeout(r, 0)) // Server-Antwort trifft ein (lokalerLauf gesetzt)
+    assert.equal(dom.getElementById('buehne-lade').hidden, false, 'bleibt sichtbar, solange noch keine echte Ausgabe da ist')
+
+    // Der naechste autoritative 'zustand'-Broadcast bestaetigt den Lauf -- der Indikator bleibt.
+    speise({ projekt: p, runs: [{ id: 'run_lade', art: 'gliederung', titel: 'Gliederung entwerfen', zustand: 'LAEUFT', tor: null }] })
+    assert.equal(dom.getElementById('buehne-lade').hidden, false, 'bleibt auch nach dem autoritativen zustand-Broadcast sichtbar')
+    assert.equal(dom.getElementById('verlauf-lade').hidden, false)
+
+    // Erste echte Ausgabe trifft ein -> Indikator verschwindet an beiden Stellen.
+    laufEreignis({ seq: 1, art: 'text', runId: 'run_lade', text: 'Erste echte Ausgabe.' })
+    assert.equal(dom.getElementById('buehne-lade').hidden, true, 'verschwindet in der Buehne, sobald echte Ausgabe da ist')
+    assert.equal(dom.getElementById('verlauf-lade').hidden, true, 'verschwindet auch im Live-Ausgabefeld')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// E-2 (Testlauf-Befund): nach einem Klick auf "Einlesen" war nicht direkt sichtbar, dass etwas
+// laeuft -- die #lauf-anzeige oben rechts ist dezent und leicht zu uebersehen. Das sofortige
+// Feedback muss DIREKT AM Aktionsknopf erscheinen (Sperre + Text), fuer jeden Aktionsknopf
+// gleichermassen -- hier exemplarisch am "Einlesen"-Knopf der Einrichtung-Checkliste geprueft.
+test('E-2: "Einlesen"-Knopf zeigt sofortiges Feedback direkt an sich selbst, nicht nur oben rechts', async () => {
+  const urspruenglichesFetch = global.fetch
+  let weitermachen
+  const wartend = new Promise((r) => { weitermachen = r })
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/aktion')) {
+      await wartend // haelt die Server-Antwort an, damit der Zwischenzustand pruefbar ist
+      return { ok: true, json: async () => ({ ok: true, run: { id: 'r', titel: 'Vorgaben einlesen' } }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt() // setup.vorgaben ist false -> die Zeile ist "offen" und zeigt den Knopf
+    speise({ projekt: p, runs: [] })
+
+    const zeile = [...dom.querySelectorAll('#setup li')].find((z) => z.textContent.includes('Hochschul-Vorgaben'))
+    const btn = [...zeile.querySelectorAll('button')].find((b) => b.textContent === 'Einlesen')
+    assert.ok(btn, 'Einlesen-Knopf muss existieren')
+    const urspruenglicherText = btn.textContent
+
+    btn.click()
+    assert.equal(btn.disabled, true, 'Knopf muss sofort gesperrt werden, noch vor der Server-Antwort')
+    assert.notEqual(btn.textContent, urspruenglicherText, 'Knopf muss sofortiges Feedback direkt an sich selbst zeigen')
+    assert.ok(btn.classList.contains('laedt'), 'Knopf traegt eine erkennbare Lade-Klasse')
+
+    weitermachen()
+    await new Promise((r) => setTimeout(r, 0))
+    // Der Knopf ist zu diesem Zeitpunkt evtl. schon aus dem DOM verschwunden (kein Re-Render dieser
+    // Liste ausgeloest) -- falls noch vorhanden, muss er seinen Ausgangszustand zurueckbekommen haben.
+    if (dom.body.contains(btn)) {
+      assert.equal(btn.disabled, false)
+      assert.equal(btn.textContent, urspruenglicherText)
+      assert.ok(!btn.classList.contains('laedt'))
+    }
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
 // Regressionstest (Testlauf-Befund, zweite Sitzung): eine Chat-Nachricht am Tor liess die Tor-Box
 // verschwinden und zeigte nur das generische "arbeitet ..." -- ohne jeden Bezug zur gerade
 // gesendeten Nachricht. Der Nutzer hielt das faelschlich fuer einen Bug ("Fenster schliesst sich").
@@ -937,6 +1421,63 @@ test('Live-Verlauf: Gedankenstriche im Agententext werden aus der Anzeige entfer
   assert.ok(!zeile.textContent.includes('—'), 'kein Gedankenstrich mehr im sichtbaren Live-Verlauf')
 })
 
+// F-2/V-3 (Testlauf-Befund): der Live-Verlauf rendert bisher nur zeilenweises Inline-Markdown --
+// Ueberschriften (##/###), Trennlinien (---) und GFM-Tabellen kamen als rohes Markdown mit
+// sichtbaren |/#/--Zeichen an. Jetzt nutzt der Live-Verlauf denselben Block-Renderer wie die
+// Kapitel-Leseansicht/das Ansehen-Overlay (rendereBlockMarkdown aus render-markdown.mjs).
+test('F-2/V-3: Live-Verlauf rendert Block-Markdown (Tabelle, Ueberschrift, Trennlinie), nicht roh', () => {
+  const p = leererProjekt()
+  const run = { id: 'run_block', titel: 'Kapitel 3', zustand: 'LAEUFT', tor: null, torFrage: null }
+  speise({ projekt: p, runs: [run] })
+  const text = [
+    '## Zwischenergebnis',
+    '',
+    '| Quelle | Jahr |',
+    '| --- | --- |',
+    '| Mueller | 2020 |',
+    '',
+    '---',
+    '',
+    'Weiter geht es.',
+  ].join('\n')
+  laufEreignis({ art: 'text', runId: 'run_block', text })
+  const zeile = [...dom.querySelectorAll('.v-text')].find((z) => z.textContent.includes('Zwischenergebnis'))
+  assert.ok(zeile, 'Text-Zeile muss erscheinen')
+  assert.match(zeile.innerHTML, /<h3>Zwischenergebnis<\/h3>/, 'Ueberschrift muss als echtes h3 gerendert werden')
+  assert.match(zeile.innerHTML, /<table>/, 'GFM-Tabelle muss als echte <table> gerendert werden')
+  assert.match(zeile.innerHTML, /<hr>/, 'Trennlinie muss als echtes <hr> gerendert werden')
+  assert.ok(!zeile.textContent.includes('|'), 'keine rohen Pipe-Zeichen mehr im sichtbaren Text')
+  assert.ok(!zeile.textContent.includes('##'), 'keine rohe Markdown-Raute mehr im sichtbaren Text')
+})
+
+// Register-Drift-Warnung (T-2, von "engine-register" ergaenzt): ein stiller Zeilenverlust im
+// Quellen-Register bricht keine Validierung und bliebe sonst unbemerkt -- verdient eine auffaellige
+// Warnbox (Richtung v-verstoss) statt einer gewoehnlichen Verlaufszeile, die wegscrollt. Das
+// Ereignis kommt als art:'text' MIT zusaetzlichem `pruefung: 'register'`.
+test('Register-Drift-Warnung: eigener auffaelliger Zweig statt gewoehnlicher Agententext-Zeile', () => {
+  const p = leererProjekt()
+  const run = { id: 'run_drift', titel: 'Quellen sichten', zustand: 'LAEUFT', tor: null, torFrage: null }
+  speise({ projekt: p, runs: [run] })
+  laufEreignis({
+    art: 'text',
+    runId: 'run_drift',
+    pruefung: 'register',
+    schwere: 'ernst',
+    befunde: [{ art: 'zeile_fehlt', schwere: 'ernst', text: 'Eintrag janker2014 fehlt.', key: 'janker2014' }],
+    text: '**⚠ Automatische Prüfung des Quellen-Registers: dabei ist etwas verloren gegangen.**\n- Eintrag janker2014 fehlt.\nNichts wurde automatisch geändert oder wiederhergestellt.',
+  })
+  const zeile = [...dom.querySelectorAll('.v-register-warnung')]
+  assert.equal(zeile.length, 1, 'Warnbox muss erscheinen')
+  assert.ok(zeile[0].classList.contains('v-verstoss'), 'nutzt die v-verstoss-Warnrichtung')
+  assert.ok(zeile[0].classList.contains('ernst'), 'schwere ernst wird sichtbar markiert')
+  assert.match(zeile[0].innerHTML, /<strong>/, 'Markdown (fett) im Meldungstext wird gerendert')
+  assert.match(zeile[0].textContent, /janker2014/)
+  // KEIN "Wiederherstellen"-Knopf -- die Meldung repariert nichts (bewusste Entscheidung, nicht nachruesten).
+  assert.equal(zeile[0].querySelectorAll('button').length, 0, 'darf keinen Reparieren-/Wiederherstellen-Knopf haben')
+  // Erscheint NICHT zusaetzlich als gewoehnliche .v-text-Zeile (kein doppeltes Rendern).
+  assert.equal([...dom.querySelectorAll('.v-text')].filter((z) => z.textContent.includes('janker2014')).length, 0)
+})
+
 // Regressionstest (Testlauf-Befund): die "Ansehen"-Dokumentenansicht zeigte .md-Dateien 1:1 als
 // Rohtext -- schwer lesbar bei vorgaben.md/forschungsfrage.md/gliederung.md mit viel Formatierung.
 test('Dokumente-Ansehen: Markdown-Dateien werden gerendert, nicht als Rohtext gezeigt', async () => {
@@ -964,6 +1505,40 @@ test('Dokumente-Ansehen: Markdown-Dateien werden gerendert, nicht als Rohtext ge
 
     const box = dom.getElementById('datei-overlay').querySelector('.overlay-box')
     assert.ok(box.classList.contains('gross'), 'Overlay muss die breitere gross-Klasse nutzen')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// V-1 (Testlauf-Befund): "Quellen-Register ansehen" zeigte quellen-register.csv bisher als rohen,
+// kommareichen Text -- kaum lesbar. CSV rendert jetzt als echte <table> (rendereCsvTabelle aus
+// render-markdown.mjs), auch mit gequoteten, kommareichen Feldern.
+test('V-1: CSV im Ansehen-Overlay rendert als lesbare Tabelle, auch mit gequoteten Feldern', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/datei')) {
+      return {
+        ok: true,
+        json: async () => ({ text: 'key,autor,notiz\nmueller2020,Müller,"Enthält, ein Komma"\n' }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = leererProjekt()
+    const runs = [{ id: 'run_sicht', art: 'scan-quellen', titel: 'Quellen sichten', zustand: 'WARTET_AUF_TOR', tor: 'sichtung', torFrage: 'Bitte pruefen.' }]
+    speise({ projekt: p, runs })
+
+    const btn = [...dom.querySelectorAll('.tor-doc')].find((b) => b.textContent === 'Quellen-Register ansehen')
+    assert.ok(btn, 'Knopf muss existieren')
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const inhalt = dom.getElementById('datei-inhalt')
+    assert.match(inhalt.innerHTML, /<table>/, 'CSV muss als echte <table> gerendert werden')
+    assert.match(inhalt.innerHTML, /<th>key<\/th>/, 'Kopfzeile muss als <th> gerendert werden')
+    assert.match(inhalt.textContent, /Enthält, ein Komma/, 'gequotetes Feld mit eingebettetem Komma bleibt EIN Zellwert')
+    assert.ok(!inhalt.textContent.includes('mueller2020,Müller'), 'kein roher CSV-Text mehr sichtbar')
   } finally {
     global.fetch = urspruenglichesFetch
   }
@@ -1009,6 +1584,44 @@ test('Dokumente-Karte zeigt Sucheaufträge-Link, sobald suchauftraege.md ausgefu
   speise({ projekt: p, runs: [] })
   const zeilen = [...dom.querySelectorAll('#dokumente-liste .dok-zeile')]
   assert.ok(zeilen.some((z) => z.textContent.includes('Sucheaufträge')))
+})
+
+// Q-1 (Testlauf-Befund): Suchstrings in suchauftraege.md stehen in Backticks, waren aber weder
+// hervorgehoben noch einzeln kopierbar. inline() rendert Backticks jetzt als <code> (V-2, "renderer"),
+// hier kommt der Kopier-Knopf direkt daneben dazu -- gilt allgemein fuer jede <code>-Spanne im
+// Ansehen-Overlay (nicht nur suchauftraege.md, das deckt auch die Quellen-Landkarte mit ab).
+test('Q-1: Suchstrings (Code-Spannen) im Ansehen-Overlay bekommen einen Kopier-Knopf', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/datei')) {
+      return { ok: true, json: async () => ({ text: 'Suchstring: `"cooperative learning" AND "primary school"`' }) }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  const kopiert = []
+  global.navigator.clipboard.writeText = async (t) => { kopiert.push(t) }
+  try {
+    const p = leererProjekt()
+    p.setup = { ...p.setup, suchauftraege: true }
+    speise({ projekt: p, runs: [] })
+
+    const zeile = [...dom.querySelectorAll('#dokumente-liste .dok-zeile')].find((z) => z.textContent.includes('Sucheaufträge'))
+    zeile.querySelector('.tat').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const inhalt = dom.getElementById('datei-inhalt')
+    const code = inhalt.querySelector('code')
+    assert.ok(code, 'Suchstring muss als <code> erscheinen')
+    assert.equal(code.textContent, '"cooperative learning" AND "primary school"')
+    const btn = code.nextElementSibling
+    assert.ok(btn && btn.classList.contains('code-kopieren'), 'Kopier-Knopf muss direkt neben dem Code stehen')
+
+    btn.click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(kopiert, ['"cooperative learning" AND "primary school"'])
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
 })
 
 // Regressionstest: "Quellen sichten"/"pruefen" hatten bisher nur den einen ephemeren Platz in der
@@ -1171,6 +1784,46 @@ test('Token-Statistik: Knopf ist schon vor dem ersten Lauf beschriftet', () => {
   )
 })
 
+// D-2 (Testlauf-Befund): "Insgesamt 14583k Token", Modell-Zeilen aber nur "4181k" -- ausserdem rundete
+// die alte Formel ((n/1000).toFixed(0)) jede Zahl unter 500 zu "0k Token", obwohl tatsaechlich Token
+// verbraucht wurden ("keine Tokens" fuer eine Nutzerin ohne Systemkenntnis). formatiereTokens() aus
+// token-historie.mjs zeigt kleine Zahlen exakt und wechselt erst ab 1000/1_000_000 auf k/M.
+test('D-2: Kleine Token-Zahlen zeigen die exakte Zahl statt "0k Token" (Kopfzeilen-Knopf)', () => {
+  const p = leererProjekt()
+  speise({ projekt: p, runs: [] })
+  laufEreignis({ art: 'usage', input: 250, output: 40 })
+  const text = dom.getElementById('kosten').textContent
+  assert.match(text, /290 Token/, 'kleine Summen muessen exakt angezeigt werden')
+  assert.ok(!text.includes('0k Token'), 'darf nicht faelschlich auf "0k Token" runden')
+})
+
+test('D-2: Token-Statistik-Popover nutzt denselben Formatter (k/M-Einheitenwechsel)', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/token-historie')) {
+      return {
+        ok: true,
+        json: async () => ({
+          eintraege: [
+            { runId: 'r1', datum: '2026-07-20T09:00:00.000Z', inputTokens: 2_500_000, outputTokens: 0, kostenUsd: 3 },
+          ],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    dom.getElementById('kosten').click()
+    await new Promise((r) => setTimeout(r, 0))
+    const text = dom.getElementById('kosten-popover').textContent
+    assert.match(text, /2\.5M Token/, 'grosse Zahlen wechseln auf M statt immer nur k')
+    dom.getElementById('kopf-phase').dispatchEvent(new window.Event('click', { bubbles: true }))
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
 test('Token-Statistik-Popover: Klick oeffnet Historie-Aufschluesselung, Klick ausserhalb schliesst', async () => {
   const urspruenglichesFetch = global.fetch
   const heute = new Date().toISOString().slice(0, 10)
@@ -1275,6 +1928,42 @@ test('Token-Statistik-Popover: unbekannter Modellname faellt auf den Rohnamen zu
 
     const pop = dom.getElementById('kosten-popover')
     assert.match(pop.textContent, /claude-zukunft-99/, 'unbekanntes Modell darf nicht spurlos verschwinden')
+
+    dom.getElementById('kopf-phase').dispatchEvent(new window.Event('click', { bubbles: true }))
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+// T-1 (Testlauf-Befund): "Insgesamt 14583k Token", Modell-Zeilen summierten sich aber nur zu 4186k --
+// Fehllaeufe (abgestuerzt vor der SDK-result-Message) blaehen die Gesamtsumme auf, tauchen aber in
+// keiner Modell-Zeile auf. engine-register liefert dafuer den Pseudo-Modellschluessel
+// '__ohne_zuordnung__' (aggregiereHistorie summiert ihn bereits korrekt mit); hier braucht es nur den
+// laienverstaendlichen Anzeigenamen in MODELL_NAMEN, damit die Zeilen sichtbar zur Gesamtsumme aufgehen.
+test('T-1: Token-Zeile "ohne Modell-Zuordnung" bekommt einen laienverstaendlichen Namen', async () => {
+  const urspruenglichesFetch = global.fetch
+  global.fetch = async (pfad) => {
+    if (String(pfad).includes('/api/token-historie')) {
+      return {
+        ok: true,
+        json: async () => ({
+          eintraege: [{
+            runId: 'r1', datum: '2026-07-20T09:00:00.000Z', inputTokens: 1000, outputTokens: 0, kostenUsd: 0.1,
+            modelle: { '__ohne_zuordnung__': { inputTokens: 1000, outputTokens: 0, kostenUsd: 0.1 } },
+          }],
+        }),
+      }
+    }
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    speise({ projekt: leererProjekt(), runs: [] })
+    dom.getElementById('kosten').click()
+    await new Promise((r) => setTimeout(r, 0))
+
+    const pop = dom.getElementById('kosten-popover')
+    assert.match(pop.textContent, /ohne Modell-Zuordnung/, 'laienverstaendlicher Name statt des rohen Schluessels')
+    assert.ok(!pop.textContent.includes('__ohne_zuordnung__'), 'der rohe Systemschluessel darf nicht sichtbar sein')
 
     dom.getElementById('kopf-phase').dispatchEvent(new window.Event('click', { bubbles: true }))
   } finally {

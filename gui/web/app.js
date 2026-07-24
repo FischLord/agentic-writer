@@ -4,8 +4,8 @@
  * sichtbar — ohne je ins Dateisystem zu muessen.
  */
 
-import { rendereKapitel, escapeHtml, inline, entferneGedankenstriche } from './render-markdown.mjs'
-import { aggregiereHistorie } from './token-historie.mjs'
+import { rendereKapitel, rendereBlockMarkdown, rendereCsvTabelle } from './render-markdown.mjs'
+import { aggregiereHistorie, formatiereTokens } from './token-historie.mjs'
 
 const $ = (id) => document.getElementById(id)
 const el = (tag, cls, text) => {
@@ -132,6 +132,7 @@ function verbinde() {
         if (typeof ev.seq === 'number' && ev.seq > letzteSeq) letzteSeq = ev.seq
         verarbeiteLaufEreignis({ ...ev, kanal: 'lauf', runId: m.runId })
       }
+      aktualisiereLadeanzeige() // deckt den Fall einer leeren Historie ab (Schleife hat sonst nie aufgerufen)
     }
   }
 }
@@ -212,6 +213,19 @@ function renderAbgleich(abgleich) {
     return
   }
   box.hidden = false
+  // Mehrere offene Rueckfragen (typischerweise aus vorgaben.md) gesammelt statt einzeln beantworten
+  // (E-4, Testlauf-Befund: "Klären" oeffnete je Frage einen eigenen Lauf, der die Ansicht wegraeumte).
+  // Erscheint erst ab der zweiten offenen Frage -- bei genau einer bleibt der bestehende Einzel-Weg
+  // (Klären direkt in der Zeile) unveraendert die einzige, einfachere Option.
+  const entscheidungen = abgleich.filter((a) => a.art === 'entscheidung')
+  if (entscheidungen.length >= 2) {
+    const sammel = el('div', 'abgleich-sammel')
+    sammel.append(el('span', null, `${entscheidungen.length} offene Rückfragen warten auf deine Entscheidung.`))
+    const sammelBtn = el('button', 'tat', 'Alle gemeinsam beantworten')
+    sammelBtn.onclick = () => oeffneSammelKlaerung(entscheidungen)
+    sammel.append(sammelBtn)
+    box.append(sammel)
+  }
   const marken = { fehler: '⚠ Problem', warnung: '⚠ Achtung', hinweis: 'ℹ Hinweis', lesefehler: 'ℹ Hinweis', entscheidung: '● Entscheidung nötig' }
   for (const a of abgleich) {
     const z = el('div', `abgleich-zeile ${a.art}`)
@@ -220,7 +234,7 @@ function renderAbgleich(abgleich) {
     z.append(t)
     if (a.aktion) {
       const btn = el('button', 'tat', 'Jetzt sichten')
-      btn.onclick = () => aktion({ was: a.aktion })
+      btn.onclick = () => aktion({ was: a.aktion }, btn)
       z.append(btn)
     } else if (a.art === 'entscheidung') {
       // Offene Rueckfrage aus einem Dokument (z.B. vorgaben.md, s. findeOffenePunkte serverseitig).
@@ -267,6 +281,50 @@ function oeffneKlaerung(zeile, a) {
   form.append(knoepfe)
   zeile.append(form)
   feld.focus()
+}
+
+/**
+ * Sammel-Weg fuer 2+ offene Rueckfragen (E-4, Testlauf-Befund): EIN Formular mit einem Feld je Frage
+ * (die konkrete Rueckfrage steht als Label darueber), EINMAL absenden. Die Server-Aktion nimmt weiter
+ * genau EIN frage/antwort-Paar entgegen (bewusste Entscheidung des Leads, aktionen.mjs/index.mjs
+ * bleiben unveraendert) -- die einzelnen Antworten werden deshalb hier zu einer kombinierten, klar
+ * zuordenbaren Nachricht zusammengefasst und als EIN Lauf verschickt.
+ */
+function oeffneSammelKlaerung(entscheidungen) {
+  const box = $('sammel-klaerung-felder')
+  box.innerHTML = ''
+  for (const a of entscheidungen) {
+    const feld = el('div', 'sammel-klaerung-feld')
+    feld.append(el('label', null, a.text))
+    const ta = el('textarea', 'tor-kommentar')
+    ta.rows = 2
+    ta.placeholder = 'Deine Antwort/Entscheidung …'
+    ta.dataset.frage = a.text
+    feld.append(ta)
+    box.append(feld)
+  }
+  oeffneOverlay('sammel-klaerung-overlay', null)
+}
+$('sammel-klaerung-absenden').onclick = () => {
+  const felder = [...$('sammel-klaerung-felder').querySelectorAll('textarea')]
+  // Alle Fragen muessen beantwortet sein -- ein absichtlich unbeantwortetes Feld waere sonst leicht
+  // zu uebersehen (kein separater Lauf pro Frage mehr, der das noch einzeln anmahnen wuerde).
+  const unbeantwortet = felder.find((ta) => !ta.value.trim())
+  if (unbeantwortet) {
+    unbeantwortet.focus()
+    return
+  }
+  const antwort = felder
+    .map((ta, i) => `Frage ${i + 1}: ${ta.dataset.frage}\nAntwort: ${ta.value.trim()}`)
+    .join('\n\n')
+  const frage = `${felder.length} offene Rückfragen aus vorgaben.md`
+  schliesseOverlay('sammel-klaerung-overlay')
+  aktion({ was: 'vorgaben-klaeren', frage, antwort }, $('sammel-klaerung-absenden'))
+}
+$('sammel-klaerung-abbrechen').onclick = () => schliesseOverlay('sammel-klaerung-overlay')
+$('sammel-klaerung-schliessen').onclick = () => schliesseOverlay('sammel-klaerung-overlay')
+$('sammel-klaerung-overlay').onclick = (e) => {
+  if (e.target === $('sammel-klaerung-overlay')) schliesseOverlay('sammel-klaerung-overlay')
 }
 
 /**
@@ -328,7 +386,7 @@ function renderNaechsterSchritt(p) {
     const btn = el('button', 'knopf knopf-primaer', empf.label)
     btn.onclick = () => {
       if (empf.overlay === 'thema') return oeffneThema()
-      aktion({ was: empf.was, nummer: empf.nummer })
+      aktion({ was: empf.was, nummer: empf.nummer }, btn)
     }
     knopfBox.append(btn)
   }
@@ -384,7 +442,9 @@ function uploadKnopf(text, kind, accept, { multiple = false } = {}) {
   // sr-only statt hidden: bleibt im Tab-Fokus und fuer Screenreader erreichbar.
   inp.className = 'sr-only'
   inp.onchange = () => {
-    if (inp.files && inp.files.length) ladeHoch(kind, inp.files)
+    // label als ausloeser: der Erfolgs-/Fehlerhinweis (E-1) erscheint direkt daneben, nicht nur
+    // stillschweigend oder per alert() im Fehlerfall.
+    if (inp.files && inp.files.length) ladeHoch(kind, inp.files, label)
   }
   label.append(inp)
   return label
@@ -465,10 +525,19 @@ function renderSetup(setup, status, cslEmpfehlung) {
         const btn = el('button', 'tat', p.label)
         btn.disabled = !bereit
         if (!bereit) btn.title = 'Zuerst mindestens einen eigenen Text hochladen.'
-        btn.onclick = () => aktion({ was: p.was })
+        btn.onclick = () => aktion({ was: p.was }, btn)
         aktionen.append(btn)
       }
       li.append(aktionen)
+    }
+    // Abgelegte Dateien dieser Kategorie mit Loeschen-Knopf (E-1) -- bewusst UNABHAENGIG von
+    // "erledigt": wer z.B. die Vorgaben schon eingelesen hat, muss trotzdem noch sehen koennen,
+    // welcher Leitfaden dafuer abgelegt ist, und ihn bei Bedarf entfernen.
+    if (p.upload) {
+      const dateienBox = el('div', 'upload-dateien')
+      dateienBox.dataset.kind = p.upload.kind
+      li.append(dateienBox)
+      renderUploadListe(dateienBox, p.upload.kind)
     }
     ul.append(li)
   }
@@ -568,7 +637,7 @@ function renderKapitel(p) {
       }
     } else if (!aktiverRun) {
       const btn = el('button', 'kapitel-knopf', 'Beginnen')
-      btn.onclick = () => aktion({ was: 'kapitel', nummer: k.nummer })
+      btn.onclick = () => aktion({ was: 'kapitel', nummer: k.nummer }, btn)
       aktionen.append(btn)
     }
     zeile.append(aktionen)
@@ -603,6 +672,9 @@ function renderQuellen(q) {
     e.innerHTML = `<strong>${w.v}</strong> ${w.label}`
     ampel.append(e)
   }
+  // Rohe Upload-Verwaltung (E-1) -- VOR dem fruehen Return unten, damit sie auch ohne jede Quelle
+  // schon "Noch keine Datei abgelegt." zeigt, statt zu fehlen.
+  renderUploadListe($('quelle-upload-dateien'), 'quelle')
   const liste = $('quellen-liste')
   liste.innerHTML = ''
   if (!q.register.length && !q.dateien.length) {
@@ -673,7 +745,7 @@ function renderQuellenAktionen(p) {
   }
   for (const z of zeilen) {
     const btn = el('button', 'tat', z.text)
-    btn.onclick = () => aktion({ was: z.was })
+    btn.onclick = () => aktion({ was: z.was }, btn)
     box.append(btn)
   }
 }
@@ -719,7 +791,7 @@ function renderDokumente(p) {
   if (kann && !aktiverRun) {
     const btn = el('button', 'knopf knopf-sekundaer', 'Vorschau erzeugen')
     btn.style.marginTop = '0.6rem'
-    btn.onclick = () => aktion({ was: 'preview' })
+    btn.onclick = () => aktion({ was: 'preview' }, btn)
     box.append(btn)
   }
 }
@@ -729,11 +801,47 @@ function renderDokumente(p) {
 const verlaufPuffer = [] // { art, ... } des aktiven Laufs
 let verlaufPufferRunId = null // zu welchem Lauf verlaufPuffer gerade gehoert
 let letzterFehlerRunId = null // welcher FEHLER-Lauf schon "gesehen" ist (weggeklickt oder live verfolgt)
+// Lauf-Id, deren Fehlerbox gerade DIREKT in #verlauf steht (nicht ueber verlaufPuffer, s.u.) -- dient
+// nur der Raeumung in V-5: sobald diese Box nicht mehr gezeigt wird (ueberholt oder weggeklickt), muss
+// ihr HTML aus #verlauf verschwinden, auch wenn verlaufPuffer (aus einem ganz anderen Lauf) noch
+// Eintraege enthaelt.
+let gescheitertBoxAktivFuer = null
+
+/**
+ * Ladeindikator (F-1): sichtbar ab dem Start eines Laufs (Klick, noch vor der Server-Antwort) bis zur
+ * ersten echten Ausgabe -- vorher blieb die Buehne bis zum naechsten 'zustand'-Broadcast auf "Bereit"
+ * stehen (der Server sendet den nur bei bestimmten Ereignissen), obwohl im Hintergrund laengst ein Lauf
+ * lief. Zeigt denselben Zustand mittig in der Buehne UND im Live-Ausgabefeld; verschwindet, sobald
+ * verlaufPuffer den ersten echten Eintrag hat (verarbeiteLaufEreignis ruft diese Funktion danach erneut).
+ */
+function aktualisiereLadeanzeige() {
+  const wartetNoch = !!(
+    (aktiverRun && aktiverRun.zustand === 'LAEUFT') || lokalerLauf || aktionLaeuft
+  ) && verlaufPuffer.length === 0
+  $('buehne-lade').hidden = !wartetNoch
+  $('verlauf-lade').hidden = !wartetNoch
+}
+
 function renderBuehne() {
   const leer = $('buehne-leer')
   const torBox = $('tor-box')
   const chatZeile = $('chat-zeile')
   const status = $('buehne-status')
+
+  aktualisiereLadeanzeige()
+
+  // Ein Klick ist raus (aktionLaeuft) oder der Start-POST ist schon bestaetigt (lokalerLauf), aber der
+  // naechste 'zustand'-Broadcast (der aktiverRun erst setzt) ist noch nicht da -- ohne diesen Zweig
+  // zeigte die Buehne in genau diesem Fenster faelschlich "Bereit" mit dem Leerlauf-Hinweis (oder eine
+  // laengst erledigte Fehlerbox), obwohl im Hintergrund schon ein Lauf lief (F-1).
+  if (!aktiverRun && (aktionLaeuft || lokalerLauf)) {
+    torBox.hidden = true
+    chatZeile.hidden = true
+    leer.hidden = true
+    status.innerHTML = ''
+    $('buehne-titel').textContent = lokalerLauf ? lokalerLauf.titel : 'Wird gestartet …'
+    return
+  }
 
   if (!aktiverRun) {
     torBox.hidden = true
@@ -748,7 +856,15 @@ function renderBuehne() {
     if (gescheitert && letzterFehlerRunId !== gescheitert.id && verlaufPufferRunId === gescheitert.id) {
       letzterFehlerRunId = gescheitert.id
     }
-    if (gescheitert && letzterFehlerRunId !== gescheitert.id) {
+    // Ein NEUERER Lauf DESSELBEN Typs (naeher am Anfang von zustand.runs, das der Server per unshift()
+    // newest-first fuehrt) macht diesen Fehler veraltet -- unabhaengig davon, ob er inzwischen
+    // erfolgreich war oder noch laeuft. Rein aus zustand.runs abgeleitet, nicht aus letzterFehlerRunId:
+    // ueberlebt dadurch auch einen Browser-Reload, bei dem der In-Memory-Zustand sonst verlorenginge
+    // und die Box faelschlich wieder aufgetaucht waere (V-5, Testlauf-Befund).
+    const ueberholt = gescheitert && zustand.runs
+      .slice(0, zustand.runs.indexOf(gescheitert))
+      .some((r) => r.art === gescheitert.art)
+    if (gescheitert && !ueberholt && letzterFehlerRunId !== gescheitert.id) {
       $('buehne-titel').textContent = gescheitert.titel
       leer.hidden = true
       const box = el('div', 'v-zeile v-ende fehler')
@@ -785,9 +901,17 @@ function renderBuehne() {
       const verlauf = $('verlauf')
       verlauf.innerHTML = ''
       verlauf.append(box)
+      gescheitertBoxAktivFuer = gescheitert.id
       return
     }
     $('buehne-titel').textContent = 'Bereit'
+    if (gescheitertBoxAktivFuer) {
+      // Die zuvor direkt in #verlauf gezeigte Fehlerbox (jetzt ueberholt oder weggeklickt) steckt
+      // nicht in verlaufPuffer (s.o.) -- ohne diese Raeumung bliebe sie als Leiche liegen, obwohl sie
+      // hier nicht mehr neu aufgebaut wird (V-5).
+      $('verlauf').innerHTML = ''
+      gescheitertBoxAktivFuer = null
+    }
     if (!verlaufPuffer.length) leer.hidden = false
     return
   }
@@ -858,9 +982,26 @@ function zeigeTor(run) {
     docs.append(b)
   }
 
+  // Neuer Tor-Halt -- eine evtl. noch stehende Ablehnen-Warnung aus einem vorigen Versuch gehoert
+  // nicht zu diesem hierher (V-4).
+  $('tor-ablehnen-hinweis').hidden = true
+
   $('tor-frei').textContent = run.tor === 'sichtung' ? 'Bestätigen' : 'Freigeben und weiter'
   $('tor-frei').onclick = () => torEntscheidung(run.id, true)
-  $('tor-ablehnen').onclick = () => torEntscheidung(run.id, false)
+  // V-4 (Testlauf-Befund): "Aenderungen anfordern" war von "Besprechen" nicht unterscheidbar, weil
+  // es bisher OHNE jede Beschreibung sofort ablehnte -- eine blinde Ablehnung. Ohne eine konkrete
+  // Beschreibung im Kommentarfeld weiss der Agent nicht, was zu tun ist; dann erscheint ein Hinweis
+  // statt zu senden. Der freie "Besprechen"-Chat bleibt der Ausweg fuer alles andere.
+  $('tor-ablehnen').onclick = () => {
+    const kommentar = $('tor-kommentar').value.trim()
+    if (!kommentar) {
+      $('tor-ablehnen-hinweis').hidden = false
+      $('tor-kommentar').focus()
+      return
+    }
+    $('tor-ablehnen-hinweis').hidden = true
+    torEntscheidung(run.id, false)
+  }
   $('tor-besprechen').onclick = () => {
     $('chat-zeile').hidden = false
     $('chat-eingabe').focus()
@@ -959,8 +1100,13 @@ function dokumenteFuerTor(run) {
       out.push({ label: `Prüfbericht: ${r.rolle}`, pfad: r.pfad })
     }
   }
-  if (run.tor === 1) out.push({ label: 'Forschungsfrage ansehen', pfad: 'projekt/planning/forschungsfrage.md' })
-  if (run.tor === 2) out.push({ label: 'Gliederung ansehen', pfad: 'projekt/outline/gliederung.md' })
+  // Vor der ersten Freigabe steht in forschungsfrage.md/gliederung.md noch die leere TBD-Vorlage --
+  // der jeweilige Agent ist read-only, die Engine befuellt die Datei erst NACH der Freigabe. Ein
+  // "ansehen"-Knopf waere in diesem Fenster irrefuehrend (F-3, Testlauf-Befund). p.setup.forschungsfrage/
+  // .gliederung sagt bereits verlaesslich (istAusgefuellt() serverseitig), ob echter Inhalt drinsteht --
+  // erscheint der Knopf also nur, wenn das zutrifft (z.B. eine erneute Sichtung nach vorheriger Freigabe).
+  if (run.tor === 1 && p.setup.forschungsfrage) out.push({ label: 'Forschungsfrage ansehen', pfad: 'projekt/planning/forschungsfrage.md' })
+  if (run.tor === 2 && p.setup.gliederung) out.push({ label: 'Gliederung ansehen', pfad: 'projekt/outline/gliederung.md' })
   if (run.tor === 'sichtung') {
     out.push({ label: 'Quellen-Register ansehen', pfad: 'projekt/research/quellen-register.csv' })
     out.push({ label: 'Quellen-Landkarte ansehen', pfad: 'projekt/research/quellen-landkarte.md' })
@@ -988,6 +1134,7 @@ function verarbeiteLaufEreignis(m) {
       renderLaufAnzeige()
     }
     chatGeradeGesendet = false
+    aktualisiereLadeanzeige() // Lauf zu Ende -- ein evtl. noch stehender Ladeindikator hat ausgedient
     return
   }
   // Sobald ein echtes Fortschritts-/Text-/Werkzeug-Ereignis eintrifft, gilt die Nachricht als
@@ -996,13 +1143,22 @@ function verarbeiteLaufEreignis(m) {
 
   const verlauf = $('verlauf')
   let zeile = null
-  if (m.art === 'text') {
-    // Agententext kann Markdown enthalten (**fett**, *kursiv*) -- bisher stand das als Rohtext da.
-    // Zeilenweise escapen+inline rendern (dieselben reinen Helfer wie render-markdown.mjs fuer die
-    // Kapitel-Leseansicht), Zeilenumbrueche als <br> erhalten. Kein Block-Markdown noetig: Live-
-    // Verlaufszeilen sind kurze Statustexte, keine ganzen Kapitel.
+  if (m.pruefung === 'register') {
+    // Register-Drift-Warnung (T-2, der ernsteste Befund des ganzen Durchlaufs): ein stiller
+    // Zeilenverlust im Quellen-Register bricht keine Validierung und bliebe sonst unbemerkt. Verdient
+    // eine auffaellige Warnbox statt einer gewoehnlichen Verlaufszeile, die wegscrollt -- derselbe
+    // Block-Renderer wie fuer Agententext (m.text enthaelt **fett**/Liste/`code`), aber in Richtung
+    // v-verstoss eingefaerbt. KEIN "Wiederherstellen"-Knopf: die Meldung repariert nichts (bewusste
+    // Entscheidung von engine-register -- aus einem Beleg wuerde sonst unbemerkt eine Behauptung).
+    zeile = el('div', 'v-zeile v-verstoss v-register-warnung' + (m.schwere === 'ernst' ? ' ernst' : ''))
+    zeile.innerHTML = rendereBlockMarkdown(m.text)
+  } else if (m.art === 'text') {
+    // Agententext kann Block-Markdown enthalten (Ueberschriften, Tabellen, Trennlinien) -- bisher kam
+    // nur zeilenweises Inline-Markdown zum Einsatz und liess Tabellen/Ueberschriften/HR roh mit
+    // sichtbaren |/#/--Zeichen stehen (F-2/V-3, Testlauf-Befund). Derselbe Block-Renderer wie die
+    // Kapitel-Leseansicht/das Ansehen-Overlay (rendereBlockMarkdown aus render-markdown.mjs).
     zeile = el('div', 'v-zeile v-text')
-    zeile.innerHTML = entferneGedankenstriche(m.text).split('\n').map((z) => inline(escapeHtml(z))).join('<br>')
+    zeile.innerHTML = rendereBlockMarkdown(m.text)
   } else if (m.art === 'fortschritt') {
     zeile = el('div', 'v-zeile v-fortschritt')
     if (m.subagent) zeile.append(el('span', 'agent', m.subagent))
@@ -1031,6 +1187,7 @@ function verarbeiteLaufEreignis(m) {
     if (m.runId != null) verlaufPufferRunId = m.runId
     verlauf.append(zeile)
     verlauf.scrollTop = verlauf.scrollHeight
+    aktualisiereLadeanzeige() // echte Ausgabe da -- Ladeindikator verschwindet (F-1)
   }
 }
 
@@ -1047,7 +1204,11 @@ function werkzeugLabel(m) {
 
 function renderKosten() {
   const t = sitzungTokens.input + sitzungTokens.output
-  $('kosten').textContent = t ? `${(t / 1000).toFixed(0)}k Token diese Sitzung` : 'Token-Statistik'
+  // D-2 (Testlauf-Befund): die alte Formel (n/1000).toFixed(0) rundete jede Zahl unter 500 zu
+  // "0k Token" -- fuer eine Nutzerin ohne Systemkenntnis sah das wie "keine Tokens" aus, obwohl
+  // tatsaechlich welche verbraucht wurden. formatiereTokens() zeigt kleine Zahlen exakt und wechselt
+  // erst ab 1000/1_000_000 auf k/M.
+  $('kosten').textContent = t ? `${formatiereTokens(t)} diese Sitzung` : 'Token-Statistik'
 }
 
 /**
@@ -1080,6 +1241,11 @@ const MODELL_NAMEN = {
   'claude-sonnet-5': 'Sonnet 5',
   'claude-haiku-4-5': 'Haiku 4.5',
   'claude-haiku-4-5-20251001': 'Haiku 4.5',
+  // T-1 (Testlauf-Befund): Fehllaeufe blaehten bisher die Gesamtsumme auf, ohne in einer Modell-Zeile
+  // aufzutauchen -- engine.mjs traegt sie jetzt unter diesem Pseudo-Schluessel ein (aggregiereHistorie
+  // summiert ihn bereits korrekt mit). Bewusst OHNE die Klammer "(abgebrochene Laeufe)": derselbe
+  // Posten entsteht auch bei einem SDK ohne modelUsage, nicht nur bei einem Absturz.
+  '__ohne_zuordnung__': 'ohne Modell-Zuordnung',
 }
 const modellName = (roh) => MODELL_NAMEN[roh] || roh
 
@@ -1094,7 +1260,8 @@ function renderKostenPopover(eintraege) {
     z.append(el('strong', null, wert))
     pop.append(z)
   }
-  const tokenText = (n) => (n ? `${(n / 1000).toFixed(0)}k Token` : '0 Token')
+  // D-2: derselbe Formatter wie renderKosten() -- kleine Zahlen exakt, k/M-Wechsel ab 1000/1_000_000.
+  const tokenText = formatiereTokens
   zeile('Diese Sitzung', tokenText(sitzungTokens.input + sitzungTokens.output))
   zeile('Heute', `${tokenText(agg.heuteTokens)} · ${agg.heuteKosten.toFixed(2)} $`)
   zeile('Insgesamt', `${tokenText(agg.gesamtTokens)} · ${agg.gesamtKosten.toFixed(2)} $`)
@@ -1127,10 +1294,26 @@ document.addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------- Aktionen
 
 let aktionLaeuft = false
-async function aktion(body) {
+/**
+ * @param {object} body Payload fuer /api/aktion.
+ * @param {HTMLElement} [ausloeser] Der geklickte Aktions-Knopf -- bekommt sofortiges Feedback direkt
+ *   an sich selbst (Text "Wird gestartet ...", gesperrt), nicht nur ueber die dezente #lauf-anzeige
+ *   oben rechts (E-2, Testlauf-Befund: "Einlesen" startet ohne sofortiges Start-Feedback). Gilt fuer
+ *   JEDEN Aktions-Knopf einheitlich, der ihn mitgibt. Optional, damit Aufrufer ohne festen Knopf
+ *   (z.B. Overlay-Aktionen, die sich sofort schliessen) weiterhin ohne ihn auskommen.
+ */
+async function aktion(body, ausloeser) {
   if (aktionLaeuft) return
   aktionLaeuft = true
+  let ausloeserText = null
+  if (ausloeser) {
+    ausloeserText = ausloeser.textContent
+    ausloeser.disabled = true
+    ausloeser.classList.add('laedt')
+    ausloeser.textContent = 'Wird gestartet …'
+  }
   renderLaufAnzeige() // sofortiges Feedback, noch bevor die Server-/WS-Bestaetigung eintrifft
+  renderBuehne() // ditto fuer die Buehne + den Live-Ladeindikator (F-1)
   verlaufPuffer.length = 0
   $('verlauf').innerHTML = ''
   // Ein neuer Lauf startet -- seine seq faengt beim Server wieder bei 1 an. Den Hochwasserstand
@@ -1145,7 +1328,16 @@ async function aktion(body) {
     alert(e.message)
   } finally {
     aktionLaeuft = false
+    // Knopf-Text/-Sperre zuruecksetzen -- betrifft auch den Fehlerfall, damit ein misslungener Start
+    // nicht dauerhaft gesperrt bleibt. Harmlos, falls der Knopf inzwischen (durch einen echten
+    // 'zustand'-Broadcast) schon neu gerendert oder aus dem DOM entfernt wurde.
+    if (ausloeser) {
+      ausloeser.disabled = false
+      ausloeser.classList.remove('laedt')
+      ausloeser.textContent = ausloeserText
+    }
     renderLaufAnzeige()
+    renderBuehne()
   }
 }
 
@@ -1161,6 +1353,11 @@ async function torEntscheidung(runId, freigegeben) {
     alert(e.message)
   }
 }
+// Sobald wieder etwas im Kommentarfeld steht, hat die Ablehnen-Warnung (V-4) ihren Zweck erfuellt --
+// einmalig hier verdrahtet (nicht in zeigeTor(), das bei jedem Tor-Halt neu ausgefuehrt wird).
+$('tor-kommentar').addEventListener('input', () => {
+  if ($('tor-kommentar').value.trim()) $('tor-ablehnen-hinweis').hidden = true
+})
 
 async function sendeNachricht(runId) {
   const text = $('chat-eingabe').value.trim()
@@ -1182,20 +1379,105 @@ async function sendeNachricht(runId) {
 
 // ---------------------------------------------------------------- Uploads
 
-async function ladeHoch(kind, files) {
+/**
+ * @param {HTMLElement} [ausloeser] Element (typischerweise das Upload-<label>), neben dem der
+ *   Erfolgs-/Fehlerhinweis erscheint (E-1, Testlauf-Befund: Upload gab bisher kein Feedback bei
+ *   Erfolg und nur einen alert() bei Fehler). Ohne ausloeser bleibt alert() der Ausweg (z.B. wenn
+ *   kein sinnvoller Ankerpunkt im DOM existiert).
+ */
+async function ladeHoch(kind, files, ausloeser) {
   if (!files || !files.length) return
   const fd = new FormData()
   for (const f of files) fd.append('datei', f)
+  let hinweis = null
+  if (ausloeser) {
+    hinweis = el('span', 'upload-hinweis')
+    ausloeser.after(hinweis)
+  }
   try {
     const r = await fetch(`/api/upload?kind=${kind}`, { method: 'POST', body: fd })
     const j = await r.json()
     if (!r.ok) throw new Error(j.fehler)
+    if (hinweis) {
+      hinweis.textContent = files.length > 1 ? `✓ ${files.length} Dateien hochgeladen` : '✓ Hochgeladen'
+      hinweis.classList.add('upload-hinweis-erfolg')
+      setTimeout(() => hinweis.remove(), 4000)
+    }
+    // Alle sichtbaren Dateien-Listen dieser Kategorie neu laden -- kann an mehreren Stellen zugleich
+    // gerendert sein (z.B. Einrichtung-Checkliste), der Server broadcastet 'zustand' zwar auch selbst,
+    // aber der Mensch soll die neue Datei nicht erst beim naechsten Broadcast sehen.
+    for (const box of document.querySelectorAll(`.upload-dateien[data-kind="${kind}"]`)) {
+      renderUploadListe(box, kind)
+    }
   } catch (e) {
-    alert('Upload fehlgeschlagen: ' + e.message)
+    // Alle vier Fehlerfaelle des Servers (400/403/404/409, s. loescheUpload) UND ein gescheiterter
+    // Upload selbst sollen im Klartext ankommen, nicht als generisches "fehlgeschlagen".
+    if (hinweis) {
+      hinweis.textContent = `✕ ${e.message}`
+      hinweis.classList.add('upload-hinweis-fehler')
+    } else {
+      alert('Upload fehlgeschlagen: ' + e.message)
+    }
   }
 }
 
-$('upload-quelle').onchange = (e) => ladeHoch('quelle', e.target.files)
+$('upload-quelle').onchange = (e) => ladeHoch('quelle', e.target.files, $('upload-quelle').closest('label'))
+
+/** Menschenlesbare Dateigroesse (E-1) -- der Server liefert Bytes (`groesse`). */
+function formatiereGroesse(bytes) {
+  const b = Math.max(0, Number(bytes) || 0)
+  if (b < 1024) return `${b} B`
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`
+  return `${(b / 1024 / 1024).toFixed(1)} MB`
+}
+
+/**
+ * Zeigt fuer eine Upload-Kategorie die abgelegten Dateien mit Loeschen-Knopf (E-1, Testlauf-Befund:
+ * "der Nutzer sieht nicht direkt, WELCHE Dateien WO liegen" + "es fehlt eine Moeglichkeit, eine
+ * hochgeladene Datei wieder zu entfernen"). Ladet bei jedem Aufruf frisch -- kein Caching-Risiko,
+ * waehrend parallel woanders hochgeladen/geloescht wird.
+ */
+async function renderUploadListe(box, kind) {
+  box.innerHTML = ''
+  try {
+    const j = await api(`/api/uploads?kind=${encodeURIComponent(kind)}`)
+    if (!j.dateien.length) {
+      box.append(el('p', 'upload-liste-leer', 'Noch keine Datei abgelegt.'))
+      return
+    }
+    const ul = el('ul', 'upload-liste')
+    for (const d of j.dateien) {
+      const li = el('li', 'upload-liste-zeile')
+      li.append(el('span', 'upload-liste-name', d.name))
+      li.append(el('span', 'upload-liste-groesse', formatiereGroesse(d.groesse)))
+      const del = el('button', 'icon-knopf upload-loeschen-knopf', '✕')
+      del.type = 'button'
+      del.title = `${d.name} entfernen`
+      del.setAttribute('aria-label', `${d.name} entfernen`)
+      del.onclick = () => loescheUpload(kind, d.name, box)
+      li.append(del)
+      ul.append(li)
+    }
+    box.append(ul)
+  } catch (e) {
+    box.append(el('p', 'upload-liste-leer', `Liste konnte nicht geladen werden: ${e.message}`))
+  }
+}
+
+async function loescheUpload(kind, name, box) {
+  if (!confirm(`„${name}" wirklich entfernen?`)) return
+  try {
+    await api('/api/upload-loeschen', { kind, name })
+    // Erfolg: der Server broadcastet 'zustand' bereits selbst, die Liste hier trotzdem sofort neu
+    // laden, statt auf den naechsten Broadcast zu warten.
+    renderUploadListe(box, kind)
+  } catch (e) {
+    // ALLE vier Fehlerfaelle (400/403/404/409) im Klartext -- der 409-Fall (ein Lauf arbeitet gerade
+    // oder wartet an einem Tor) ist der haeufigste im Alltag und darf nicht wie ein Defekt wirken
+    // (E-1, Testlauf-Befund). Der Server liefert dafuer bereits laientaugliche deutsche Texte.
+    alert(e.message)
+  }
+}
 
 // ---------------------------------------------------------------- Overlays (echte Dialoge)
 
@@ -1214,7 +1496,7 @@ function schliesseOverlay(id) {
 // Fokus-Fang: Tab innerhalb des offenen Overlays halten.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return
-  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'csl-overlay', 'vorschlaege-overlay', 'quelle-korrigieren-overlay']
+  const offen = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'csl-overlay', 'vorschlaege-overlay', 'quelle-korrigieren-overlay', 'sammel-klaerung-overlay']
     .map((id) => $(id))
     .find((o) => !o.hidden)
   if (!offen) return
@@ -1239,18 +1521,51 @@ async function zeigeDatei(pfad, titel) {
     $('datei-titel').textContent = titel || pfad
     const inhalt = $('datei-inhalt')
     // Markdown-Dateien gerendert zeigen (Testlauf-Befund: roher Text schwer lesbar bei viel
-    // Formatierung) -- alles andere (z.B. .csv) bleibt Rohtext, denselben Renderer wie die Kapitel-
-    // Leseansicht nutzen, aber ohne Claim-/Zitat-Kontext (leere claims/quellen, keine Belege zeigen).
+    // Formatierung), denselben Renderer wie die Kapitel-Leseansicht nutzen, aber ohne Claim-/
+    // Zitat-Kontext (leere claims/quellen, keine Belege zeigen). CSV-Dateien (V-1, Testlauf-Befund:
+    // "Quellen-Register ansehen" zeigte rohen, kommareichen Text) rendern als echte <table> --
+    // dieselbe Lese-Typografie wie Markdown (.lese-inhalt liefert bereits die Tabellen-/Breiten-
+    // Regeln, s. .datei-inhalt.lese-inhalt). Alles andere bleibt Rohtext.
     const istMarkdown = /\.md$/i.test(pfad)
-    inhalt.classList.toggle('lese-inhalt', istMarkdown)
+    const istCsv = /\.csv$/i.test(pfad)
+    inhalt.classList.toggle('lese-inhalt', istMarkdown || istCsv)
     if (istMarkdown) {
       inhalt.innerHTML = rendereKapitel(j.text, { claims: {}, quellen: {}, zeigeBelege: false })
+    } else if (istCsv) {
+      inhalt.innerHTML = rendereCsvTabelle(j.text)
     } else {
       inhalt.textContent = j.text
     }
+    // Q-1 (Testlauf-Befund): Suchstrings in suchauftraege.md stehen in Backticks (jetzt <code>,
+    // s. V-2), waren aber einzeln kaum kopierbar. Gilt allgemein fuer jede <code>-Spanne im
+    // Ansehen-Overlay (deckt z.B. auch die Quellen-Landkarte mit ab), nicht nur suchauftraege.md.
+    fuegeCodeKopierKnoepfeEin(inhalt)
     oeffneOverlay('datei-overlay', 'datei-schliessen')
   } catch (e) {
     alert(e.message)
+  }
+}
+
+/** Haengt an jede <code>-Spanne einen kleinen Kopier-Knopf (Q-1). Eigenstaendiger Knopf statt Klick
+ * auf den Code selbst -- ein Fehlklick beim Markieren/Lesen soll nicht versehentlich kopieren. */
+function fuegeCodeKopierKnoepfeEin(container) {
+  for (const code of container.querySelectorAll('code')) {
+    const btn = el('button', 'code-kopieren')
+    btn.type = 'button'
+    btn.textContent = '⧉'
+    btn.title = 'In die Zwischenablage kopieren'
+    btn.setAttribute('aria-label', `„${code.textContent}" kopieren`)
+    btn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent)
+        // Kurzes Erfolgs-Feedback direkt am Knopf, dann zurueck -- kein separates Banner noetig.
+        btn.textContent = '✓'
+        setTimeout(() => { btn.textContent = '⧉' }, 1200)
+      } catch {
+        alert('Kopieren war nicht möglich. Bitte den Text von Hand markieren und kopieren.')
+      }
+    }
+    code.after(btn)
   }
 }
 $('datei-schliessen').onclick = () => schliesseOverlay('datei-overlay')
@@ -1583,7 +1898,7 @@ $('quelle-korrigieren-overlay').onclick = (e) => {
 // ---------------------------------------------------------------- Tastatur
 
 // Escape schliesst das offene Overlay (mit Fokus-Rueckgabe). Enter (ohne Shift) sendet in den Feldern.
-const overlays = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'quelle-korrigieren-overlay']
+const overlays = ['datei-overlay', 'lese-overlay', 'thema-overlay', 'ueberarbeiten-overlay', 'quelle-korrigieren-overlay', 'sammel-klaerung-overlay']
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const offen = overlays.find((id) => !$(id).hidden)
