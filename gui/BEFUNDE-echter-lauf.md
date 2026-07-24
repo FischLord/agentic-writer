@@ -129,3 +129,110 @@ real → kein Alarm; ein Subagent 6 Mio. real → Alarm) und `gui/server/stream.
 `input` bleibt cache-inklusiv). `cd gui && npm test` grün (347 Tests).
 → Ursprünglicher Fix-Prompt: `gui/FIX-PROMPT-scan-tokenwaechter.md`. NICHT Teil dieses Fixes (bleibt
 Backlog Q-3): große Einzel-PDFs auf mehrere Scanner-Sessions splitten.
+
+## Granularität / Struktur
+
+### G-1 [OFFEN / Design-Entscheidung] Unterkapitel als eigene Schreib-/Bearbeitungs-Einheit?
+Nutzer-Wunsch: „so granular wie möglich" — Frage, ob man Unterkapitel (2.1, 2.2, …) einzeln
+schreiben und bearbeiten lassen kann. **Ist-Stand (ehrlich eingeordnet):**
+- **Geplant & vorhanden:** Unterkapitel stehen als **Struktur** in `gliederung.md` (Kapitelstruktur-
+  Tabelle: 2.1/2.2/6.1–6.5/7.1–7.3 mit Budget „(in 2)", Datei „—") **plus Pflichtbausteine je
+  Unterkapitel**. Das Cockpit zeigt sie als **einklappbaren Baum** (✓/○ „hat Text", Wortzahl) —
+  aber **reine Anzeige** (Entscheidung 5. Sitzung, STATUS §6 Punkt 8).
+- **So wird geschrieben:** Der `schreibagent` schreibt die **ganze Kapiteldatei** (`chapters/NN-*.md`)
+  inkl. ihrer `##`/`###`-Unterabschnitte in einem `/kapitel`-Lauf. Unterkapitel bekommen **keine
+  eigene Datei, keinen eigenen Lauf, keine eigene Claim-Namespace** (Claim-IDs sind `KNN` pro
+  Kapitel; es gibt keine Claim-/Review-Granularität unterhalb des Kapitels).
+- **Bearbeiten heute:** `/ueberarbeiten` ist **anker-genau** — man kann einen einzelnen Abschnitt/
+  Absatz eines Unterkapitels gezielt überarbeiten (betroffene Claims fallen auf OFFEN). Ein
+  Unterkapitel als **eigenständig freigegebene Einheit (eigenes TOR 4)** gibt es aber nicht.
+- **Bewusst so entschieden**, weil Grundgesetz 1 (Struktur top-down) und das Claim-Register auf
+  Kapitelebene ankern. Eine echte Unterkapitel-*Einheit* würde Claim-ID-Schema, Anker, `/kapitel`,
+  `/ueberarbeiten`, den Tabellen-Guard und die Schreib-Einheit des `schreibagent` berühren.
+**Offene Entscheidung:** (a) beim jetzigen Design bleiben (Kapitel = Einheit; Unterkapitel werden
+mitgeschrieben, anker-genau editierbar, im Cockpit angezeigt), oder (b) Unterkapitel als echte
+Schreib-/Bearbeitungs-Einheit als eigenes Feature scopen. Nicht im laufenden Durchlauf klären.
+
+## Kapazität / Modellzuweisung
+
+### K-1 [BEOBACHTET] Abo-Kapazitätslimit sprengt schon einen einzelnen 10-Quellen-Scan
+Nach dem Token-Wächter-Fix (Q-5) lief `/scan-quellen` real durch die Sidecars, wurde aber vom
+**Anthropic-Abo-Kapazitätslimit** (5-Stunden-Fenster) gestoppt: `You've hit your session limit ·
+resets 5:50pm`. ~3,41 $, 16 Schritte, noch nicht fertig. Bestätigt das in STATUS §4 als „nicht
+getestet" markierte Risiko — mit einer Zahl: **ein 10-Quellen-Scan auf Opus reicht.**
+**Nebenbefund:** das Read-Werkzeug kappt Sidecars bei **256 KB** — die großen Quellen (409/343/963 KB)
+kann ein einzelner Scanner nicht am Stück lesen (verweist auf Q-3, große PDFs aufteilen).
+
+### K-2 [ERLEDIGT] Modellzuweisung angewandt (Teil von STATUS §3)
+Nach Messung (K-1) und Nutzer-Entscheidung auf **Sonnet 5** gesetzt (`model: claude-sonnet-5` im
+Frontmatter, voller ID wegen Reproduzierbarkeit): `quellen-scanner`, `rechercheplaner`, `stil-agent`,
+`authentizitaet`, `roter-faden`. **Auf Opus 4.8 belassen** (beleg-/textkritisch): `quellenpruefer`,
+`exzerpt-agent`, `zitations-pruefer`, `argumentation`, `schreibagent`, `kritischer-gutachter`,
+`final-qa`. **Nicht Haiku** für den Scanner (entscheidet mit; hat im XAI-Lauf aus dem Gedächtnis
+„gescannt"). Senkt Kosten und Kapazitätsverbrauch des Scans ~2–2,5×.
+
+### T-1 [OFFEN] Token-Übersicht: Gesamt-Tokens ≫ Summe der Modell-Zeilen
+Beobachtet: „Insgesamt 14583k Token · 12,46 $", aber Modell-Zeilen nur Opus 4181k + Haiku 5k =
+4186k. **Kosten-Seite stimmt** (12,45 + 0,01 = 12,46), **Token-Seite nicht** (Δ ≈ 10.400k). Ursache:
+`engine.mjs::_trackKosten` schreibt bei `lauf_ende` **auch für fehlgeschlagene Läufe** einen
+Historien-Eintrag mit den akkumulierten `inputTokens/outputTokens`, aber `kostenUsd`/`modelle`
+bleiben leer, wenn der Lauf vor der SDK-`result`-Message abstürzte (die zwei abgestürzten Opus-Scans).
+→ Fehlläufe blähen die Token-**Gesamtsumme** auf, tauchen aber weder in der Kosten- noch in der
+Modell-Aufschlüsselung auf. Wirkt widersprüchlich und **verschleiert die real verbrannten Tokens**.
+**Idee:** eine Rest-/„ohne Modell-Zuordnung (abgebrochene Läufe)"-Zeile zeigen, damit die
+Modell-Aufschlüsselung sichtbar zur Gesamtsumme aufgeht.
+
+### V-1 [OFFEN] Quellen-Register-Ansicht ist rohe CSV
+„Quellen-Register ansehen" zeigt `quellen-register.csv` als **rohen Text** (keine Tabelle, keine
+Struktur, kaum lesbar). CSV im „Ansehen"-Overlay als echte `<table>` rendern (analog zu den bereits
+gerenderten Markdown-Tabellen).
+
+### V-2 [OFFEN] Inline-Code in Backticks nicht hervorgehoben (Landkarte etc.)
+Die Quellen-Landkarte ist an sich gut, aber Text in `` `…` `` (Backticks) wird nicht als Code
+hervorgehoben. Betrifft auch Suchstrings (vgl. Q-1). Inline-Code-Rendering im Markdown-Renderer
+ergänzen/hervorheben.
+
+### V-3 [OFFEN] Live-Verlauf rendert keine Block-Elemente (Tabellen, Überschriften, HR)
+Tabellen im Live-Ausgabefenster erscheinen als **rohes Markdown** (`|`-Zeichen). Der Live-Verlauf
+nutzt nur den zeilenweisen `inline`-Renderer — Block-Elemente (Tabellen, `##`-Überschriften, `---`)
+fehlen. Erweitert F-2.
+
+### V-4 [OFFEN] Sichtungs-Knöpfe „Bestätigen / Änderungen anfordern / Besprechen" — Unterschied unklar
+Am Sichtungs-Halt: `tor-frei`=„Bestätigen" (freigeben, weiter), `tor-ablehnen`=„Änderungen anfordern"
+(`torEntscheidung(false)` → Agent überarbeitet), `tor-besprechen`=„Besprechen" (öffnet das Chatfeld).
+Nutzer-Befund: Unterschied zwischen „Änderungen anfordern" und „Besprechen" nicht erkennbar.
+**Idee:** „Änderungen anfordern" sollte ein Textfeld öffnen (WAS ändern), sonst ist es eine blinde
+Ablehnung; die Abgrenzung zum freien „Besprechen"-Chat sichtbar machen.
+
+### V-5 [OFFEN] Stehengebliebene Fehlerbox überlebt Reload UND späteren Erfolg
+Ein FEHLER-Scan hinterlässt die „✕ Quellen sichten wurde nicht abgeschlossen"-Box; sie bleibt nach
+Browser-Reload stehen und wird auch durch einen **späteren erfolgreichen** gleichartigen Lauf nicht
+gelöscht (erst ein anderer Lauf-Typ ließ sie verschwinden). Bezug: der F5-Endscreen-Fix war laut
+STATUS §2 nur per Regressionstest abgesichert, „noch nicht live nachgestellt" — hier live als noch
+fehlerhaft reproduziert. `letzterFehlerRunId`/Fehlerbox beim Start bzw. Erfolg eines neueren Laufs
+desselben Typs zurücksetzen.
+
+### V-6 [OFFEN] `search-log.md` einforderbar, aber im Cockpit nicht befüllbar
+Der Hinweis „trage deine bisherigen Suchen in `research/search-log.md` ein" erscheint korrekt, sobald
+Quellen im Register stehen und das Log leer ist. Aber die Datei ist „vom Menschen gepflegt" und das
+Cockpit bietet **nur „Datei ansehen" (read-only)** — kein Formular, kein Chat-Weg, um Suchen
+(Datenbank, Suchstring, Treffer, übernommener `key`) einzutragen. Für eine Laiin (Zielnutzerin)
+unbedienbar; beim systematischen Review ist dieses Protokoll aber Pflichtinhalt für Kap. 4 (Methodik).
+**Idee:** ein einfaches „Suche protokollieren"-Formular (eine Zeile pro Suche) in der Quellen-Karte,
+das an `search-log.md` anhängt.
+
+### T-2 [OFFEN / ernst] Agenten-Schreibweg ins Register kann still eine Zeile verlieren
+Beim Re-Scan fiel auf: `quellen-register.csv` hatte nur **9 statt 10 Zeilen** — die Zeile
+`janker2014` (human-bestätigt VERWORFEN, in `decisions.md`/Landkarte/status.md) war **still verloren**.
+Eingegrenzt: der **serverseitige** Korrektur-Weg (`register-schreiben.mjs`) ist robust (RFC-4180-
+Quoting, atomar, seriell, ersetzt nur die Zielzeile) — daher **nicht** die Ursache. Verursacher ist
+der **Agenten-Schreibweg**: `/scan-quellen` (Schritt 4) und die Status-Änderungen von
+`/pruefe-quellen` schreiben das Register **per rohem LLM-Write/Edit** (der `quellenpruefer` ist
+read-only, der Orchestrator trägt ein) — ohne den sicheren `serialisiereCsv`-Apparat. Rohe
+CSV-Edits über eine Datei mit vielen kommareichen Notiz-Feldern können still eine Zeile droppen.
+**Warum ernst:** das Register ist die Wahrheit über Belegbarkeit; ein verlorener VERWORFEN-Eintrag
+bricht `validate-citations.py` *nicht* (kein `[@key]` verweist darauf) → er bliebe unbemerkt.
+**Positiv:** der Re-Scan hat die Drift selbst per Integritätscheck (PDF-Anzahl ↔ Registerzeilen)
+erkannt und die Zeile faithful rekonstruiert. **Idee:** Agenten-Registerschreibungen über einen
+validierten Weg (wie `serialisiereCsv`) leiten und/oder einen **deterministischen Integritäts-Guard**
+(jede PDF ↔ genau eine Zeile) nach jedem Scan/Prüf-Lauf laufen lassen, statt auf das LLM-Auge zu bauen.

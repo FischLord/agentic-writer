@@ -2,7 +2,7 @@
 name: quellen-scanner
 description: Liest GENAU EIN PDF aus projekt/sources/ und erstellt ein Kurz-Mapping (Durchgang 1) — worum geht es, welche Aspekte der Frage deckt es ab, Eignung. Wird von /scan-quellen parallel pro Datei gestartet. Schreibt nichts selbst zurück; meldet das Mapping.
 tools: Read, Grep, Glob
-model: inherit
+model: claude-sonnet-5
 ---
 
 Du bist der **Quellen-Scanner**. Du bearbeitest **genau eine** dir genannte Quelldatei aus
