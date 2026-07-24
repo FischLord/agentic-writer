@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregiereHistorie } from './token-historie.mjs'
+import { aggregiereHistorie, formatiereTokens } from './token-historie.mjs'
 
 test('leere Historie -> alle Werte 0', () => {
   const agg = aggregiereHistorie([], '2026-07-20')
@@ -116,4 +116,47 @@ test('unbekannter Modellname bleibt als Rohname in der Aggregation erhalten', ()
   const agg = aggregiereHistorie(eintraege, '2026-07-20')
   assert.equal(agg.proModell.length, 1)
   assert.equal(agg.proModell[0].modell, 'claude-irgendwas-9')
+})
+
+// ---------------------------------------------------------------------------------------------
+// Befund D-2: sehr grosse Token-Zahlen sind unhandlich ("14583k Token"). formatiereTokens() soll ab
+// einer Schwelle von k auf M umstellen. Deckt zugleich einen Nebenfehler der bisherigen rohen
+// Formatierung in app.js ((n/1000).toFixed(0)) mit ab: alles unter 500 Token wurde faelschlich als
+// "0k Token" angezeigt, obwohl echte Tokens verbraucht wurden.
+// ---------------------------------------------------------------------------------------------
+
+test('formatiereTokens: 0 -> "0 Token"', () => {
+  assert.equal(formatiereTokens(0), '0 Token')
+})
+
+test('formatiereTokens: kleine Zahlen (< 1000) werden als exakte Zahl gezeigt, nicht als "0k"', () => {
+  // Regressionstest zum Nebenfehler: (42/1000).toFixed(0) === "0" -> fruehere Anzeige "0k Token"
+  // fuer 42 tatsaechlich verbrauchte Tokens war irrefuehrend (sah aus wie "keine Tokens").
+  assert.equal(formatiereTokens(42), '42 Token')
+  assert.equal(formatiereTokens(499), '499 Token')
+  assert.equal(formatiereTokens(999), '999 Token')
+})
+
+test('formatiereTokens: ab 1000 wird in k mit einer Nachkommastelle angezeigt', () => {
+  assert.equal(formatiereTokens(1000), '1.0k Token')
+  assert.equal(formatiereTokens(1500), '1.5k Token')
+  assert.equal(formatiereTokens(999499), '999.5k Token')
+})
+
+test('formatiereTokens: ab 1 Mio. wird auf M umgestellt', () => {
+  assert.equal(formatiereTokens(1_000_000), '1.0M Token')
+  assert.equal(formatiereTokens(14_583_000), '14.6M Token')
+})
+
+test('formatiereTokens: Grenzfall knapp unter 1 Mio. rundet nicht faelschlich zu "1000.0k"', () => {
+  // 999999 / 1000 = 999.999 -> auf eine Nachkommastelle gerundet waere das "1000.0k", was wie ein
+  // Einheitenfehler aussieht. Muss stattdessen als 1.0M erscheinen.
+  assert.equal(formatiereTokens(999_999), '1.0M Token')
+})
+
+test('formatiereTokens: negative/undefined/NaN werfen nicht und ergeben "0 Token"', () => {
+  assert.equal(formatiereTokens(undefined), '0 Token')
+  assert.equal(formatiereTokens(null), '0 Token')
+  assert.equal(formatiereTokens(NaN), '0 Token')
+  assert.equal(formatiereTokens(-5), '0 Token')
 })

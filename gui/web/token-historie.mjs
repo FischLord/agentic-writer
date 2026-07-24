@@ -47,3 +47,22 @@ export function aggregiereHistorie(eintraege, heute) {
     proModell,
   }
 }
+
+/**
+ * Formatiert eine Tokenzahl fuer die Anzeige (Befund D-2): unter 1000 als exakte Zahl, ab 1000 in
+ * "k" und ab 1 Mio. in "M", jeweils mit einer Nachkommastelle. Loest zugleich einen Nebenfehler der
+ * bisherigen rohen Formatierung in app.js (`(n/1000).toFixed(0)`) mit: dort wurde jede Zahl unter 500
+ * zu "0k Token" gerundet, obwohl tatsaechlich Tokens verbraucht wurden -- fuer eine Nutzerin ohne
+ * Systemkenntnis sah das wie "keine Tokens" aus. Rein, ohne Seiteneffekte, damit testbar (analog
+ * aggregiereHistorie).
+ * @param n Tokenzahl (kann fehlen/negativ/NaN sein -- wird dann als 0 behandelt)
+ */
+export function formatiereTokens(n) {
+  const zahl = Math.max(0, n || 0)
+  if (zahl < 1000) return `${Math.round(zahl)} Token`
+  const k = Math.round((zahl / 1000) * 10) / 10
+  // Rundungs-Grenzfall: 999999 rundet auf k-Basis zu 1000.0, was wie ein Einheitenfehler aussaehe
+  // ("1000.0k Token") -- in diesem Fall auf M weiterreichen statt anzuzeigen.
+  if (k < 1000) return `${k.toFixed(1)}k Token`
+  return `${(zahl / 1_000_000).toFixed(1)}M Token`
+}

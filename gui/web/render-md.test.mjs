@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rendereKapitel, entferneGedankenstriche } from './render-markdown.mjs'
+import { rendereKapitel, entferneGedankenstriche, rendereBlockMarkdown, rendereCsvTabelle, inline } from './render-markdown.mjs'
 
 const claims = {
   'K03-C01': { id: 'K03-C01', kapitel: '3', claim: 'Growth Mindset erhoeht Leistung', quelle: 'dweck2017', seite: '42', status: 'BELEGT' },
@@ -173,3 +173,151 @@ test('rendereKapitel entfernt Gedankenstriche aus dem dargestellten Dokumenttext
   assert.ok(!html.includes('—'), 'kein Gedankenstrich mehr im gerenderten HTML')
   assert.match(html, /<p>Ein Absatz, mit einem Einschub, und Substanz\.<\/p>/)
 })
+
+// ---------------------------------------------------------------------------------------------
+// Befund F-2 / V-3: Live-Verlauf und "Ansehen"-Overlay rendern heute Block-Markdown (Ueberschriften,
+// Trennlinien, GFM-Tabellen) nicht -- nur der zeilenweise inline()-Renderer laeuft (app.js:1004-1005).
+// rendereBlockMarkdown() ist eine reine Funktion OHNE Claim-/Zitat-Kontext (die Belegmarken gehoeren
+// nur zur Kapitel-Leseansicht) und MUSS bei wiederholtem Aufruf mit wachsendem Vollpuffer (Streaming,
+// ein WebSocket-Ereignis pro Content-Block) korrekte Ergebnisse liefern -- der Aufrufer akkumuliert,
+// diese Funktion haelt selbst keinen Zustand.
+// ---------------------------------------------------------------------------------------------
+
+test('rendereBlockMarkdown: XSS - Fremdtext wird nie als HTML interpretiert', () => {
+  const html = rendereBlockMarkdown('Ein <script>alert(1)</script> Absatz mit <img src=x onerror="alert(2)">.')
+  assert.ok(!html.includes('<script>'), 'script-Tag darf nicht durchkommen')
+  assert.ok(!html.includes('<img '), 'img-Tag darf nicht als echtes Element durchkommen (nur als escapeter Text)')
+  assert.match(html, /&lt;script&gt;/)
+  assert.match(html, /&lt;img src=x onerror=&quot;alert\(2\)&quot;&gt;/)
+})
+
+test('rendereBlockMarkdown: Ueberschriften werden zu <hN>, nicht roh gezeigt', () => {
+  const html = rendereBlockMarkdown('## Zwischentitel\n\nEin Absatz.')
+  assert.match(html, /<h3>Zwischentitel<\/h3>/)
+  assert.ok(!html.includes('##'), 'keine rohen Rauten mehr im Ergebnis')
+})
+
+test('rendereBlockMarkdown: Trennlinie --- wird zu <hr>', () => {
+  const html = rendereBlockMarkdown('Vorher.\n\n---\n\nNachher.')
+  assert.match(html, /<hr\s*\/?>/)
+  assert.ok(!/^---$/m.test(html), 'keine rohe Trennlinie mehr im Ergebnis')
+})
+
+test('rendereBlockMarkdown: GFM-Tabelle wird als <table> gerendert', () => {
+  const md = ['| # | Auftrag | Status |', '|---|---------|--------|', '| 1 | Klassenrat | offen |'].join('\n')
+  const html = rendereBlockMarkdown(md)
+  assert.match(html, /<table>/)
+  assert.match(html, /<th>Auftrag<\/th>/)
+  assert.match(html, /<td>Klassenrat<\/td>/)
+  assert.ok(!html.includes('| 1 |'), 'keine rohen Pipe-Zeichen mehr im Ergebnis')
+})
+
+test('rendereBlockMarkdown: Streaming - waechst der Vollpuffer um eine halb angekommene Tabelle, bleibt das Ergebnis korrekt/stabil', () => {
+  // Chunk 1: nur die Kopfzeile ist angekommen -- noch keine Trennzeile, also (noch) keine Tabelle.
+  const chunk1 = '| Datenbank | Suchstring |'
+  const html1 = rendereBlockMarkdown(chunk1)
+  assert.ok(!html1.includes('<table>'), 'ohne Trennzeile darf noch keine Tabelle erkannt werden')
+  assert.match(html1, /Datenbank/, 'der Inhalt darf trotzdem sichtbar sein (als Zwischenstand)')
+
+  // Chunk 2: Kopf- und Trennzeile sind da, eine Datenzeile ist NUR HALB angekommen (kein Zeilenende).
+  const chunk2 = '| Datenbank | Suchstring |\n|---|---|\n| Google Scholar | "Klassenr'
+  const html2 = rendereBlockMarkdown(chunk2)
+  assert.match(html2, /<table>/, 'Kopf+Trennzeile reichen, um die Tabelle zu erkennen')
+  assert.match(html2, /<th>Datenbank<\/th>/)
+  assert.doesNotThrow(() => rendereBlockMarkdown(chunk2))
+
+  // Chunk 3: die Datenzeile ist vollstaendig angekommen -- Endzustand muss korrekt sein.
+  const chunk3 = '| Datenbank | Suchstring |\n|---|---|\n| Google Scholar | "Klassenrat" |'
+  const html3 = rendereBlockMarkdown(chunk3)
+  assert.match(html3, /<td>Google Scholar<\/td>/)
+  assert.match(html3, /<td>&quot;Klassenrat&quot;<\/td>/)
+  assert.ok(!html3.includes('\0'), 'kein Platzhalter-Rest (rendereBlockMarkdown hat keinen Claim-Kontext)')
+})
+
+test('rendereBlockMarkdown ist eine reine Funktion ohne eigenen Zustand (zweifacher Aufruf liefert identisches Ergebnis)', () => {
+  const text = '# Titel\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---\n\nEnde.'
+  assert.equal(rendereBlockMarkdown(text), rendereBlockMarkdown(text))
+})
+
+test('rendereBlockMarkdown entfernt Gedankenstriche wie rendereKapitel (dieselbe Nutzer-Vorgabe)', () => {
+  const html = rendereBlockMarkdown('Ein Satz — mit Einschub.')
+  assert.ok(!html.includes('—'))
+  assert.match(html, /Ein Satz, mit Einschub\./)
+})
+
+// rendereKapitel muss nach der Extraktion des Block-Renderers unveraendert funktionieren --
+// insbesondere die Beleg-Marken (Regressionsschutz, kein neuer Test noetig da bereits oben
+// abgedeckt), hier zusaetzlich: rendereKapitel bekommt jetzt auch HR, ohne Bestehendes zu brechen.
+test('rendereKapitel: Trennlinie --- wird ebenfalls zu <hr> (Erweiterung durch denselben Block-Renderer)', () => {
+  const html = rendereKapitel('Vorher.\n\n---\n\nNachher.', { claims, quellen, zeigeBelege: true })
+  assert.match(html, /<hr\s*\/?>/)
+})
+
+// ---------------------------------------------------------------------------------------------
+// Befund V-1: "Quellen-Register ansehen" zeigt die CSV heute als rohen Text. rendereCsvTabelle()
+// wandelt CSV-Text in eine <table> um -- RFC 4180, inkl. gequoteter, kommareicher Felder (das
+// Register hat ein Notiz-Feld voller Kommas).
+// ---------------------------------------------------------------------------------------------
+
+test('rendereCsvTabelle: einfache CSV wird zu <table> mit <th>/<td>', () => {
+  const csv = 'key,autor,jahr\ndweck2017,Dweck,2017\nmueller2020,Müller,2020'
+  const html = rendereCsvTabelle(csv)
+  assert.match(html, /<table>/)
+  assert.match(html, /<th>key<\/th>/)
+  assert.match(html, /<th>autor<\/th>/)
+  assert.match(html, /<td>dweck2017<\/td>/)
+  assert.match(html, /<td>Müller<\/td>/)
+})
+
+test('rendereCsvTabelle: gequotetes Feld mit eingebetteten Kommas bleibt EIN Feld (RFC 4180)', () => {
+  const csv = 'key,notiz\ndweck2017,"Kapitel 2, 3 und 5 relevant, Rest eher am Rande"'
+  const html = rendereCsvTabelle(csv)
+  assert.match(html, /<td>Kapitel 2, 3 und 5 relevant, Rest eher am Rande<\/td>/)
+})
+
+test('rendereCsvTabelle: escapetes Anfuehrungszeichen ("") innerhalb eines gequoteten Feldes', () => {
+  const csv = 'key,titel\nx1,"Die ""Klassenrat""-Methode"'
+  const html = rendereCsvTabelle(csv)
+  assert.match(html, /Die &quot;Klassenrat&quot;-Methode/)
+})
+
+test('rendereCsvTabelle: XSS - Zellinhalt wird escaped, nicht als HTML interpretiert', () => {
+  const csv = 'key,notiz\nx1,"<script>alert(1)</script>"\nx2,<img src=x onerror=alert(2)>'
+  const html = rendereCsvTabelle(csv)
+  assert.ok(!html.includes('<script>'))
+  assert.ok(!html.includes('<img '), 'img-Tag darf nicht als echtes Element durchkommen (nur als escapeter Text)')
+  assert.match(html, /&lt;script&gt;/)
+  assert.match(html, /&lt;img src=x onerror=alert\(2\)&gt;/)
+})
+
+test('rendereCsvTabelle: leerer Text erzeugt keinen Fehler', () => {
+  assert.doesNotThrow(() => rendereCsvTabelle(''))
+})
+
+// ---------------------------------------------------------------------------------------------
+// Befund V-2: Inline-Code in Backticks wird bisher nicht hervorgehoben (Quellen-Landkarte,
+// Suchstrings). inline() muss Backtick-Spannen als <code> ausgeben, ohne dass ihr Inhalt
+// zusaetzlich als Fett/Kursiv interpretiert wird.
+// ---------------------------------------------------------------------------------------------
+
+test('inline(): Backtick-Spanne wird zu <code>', () => {
+  const html = inline(escapeHtmlLokal('Suchstring: `"Klassenrat" AND Grundschule`'))
+  assert.match(html, /<code>&quot;Klassenrat&quot; AND Grundschule<\/code>/)
+})
+
+test('inline(): Code-Inhalt wird NICHT zusaetzlich als Fett/Kursiv interpretiert', () => {
+  const html = inline('Text `**kein Fett**` Ende')
+  assert.match(html, /<code>\*\*kein Fett\*\*<\/code>/)
+  assert.ok(!html.includes('<strong>'), 'Sternchen innerhalb von Code duerfen nicht zu <strong> werden')
+})
+
+test('inline(): normales Fett/Kursiv ausserhalb von Backticks funktioniert weiterhin', () => {
+  const html = inline('**fett** und `code` und *kursiv*')
+  assert.match(html, /<strong>fett<\/strong>/)
+  assert.match(html, /<code>code<\/code>/)
+  assert.match(html, /<em>kursiv<\/em>/)
+})
+
+function escapeHtmlLokal(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}

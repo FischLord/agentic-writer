@@ -26,12 +26,22 @@ export function entferneGedankenstriche(text) {
   return text.replace(/\s+—\s+/g, ', ').replace(/—/g, '-')
 }
 
-/** Inline-Markdown (Fett/Kursiv) auf bereits escaptem Text. */
+/** Inline-Markdown (Code/Fett/Kursiv) auf bereits escaptem Text.
+ *  Code-Spannen (`` `…` ``, Befund V-2: Landkarte/Suchstrings) werden ZUERST durch lokale Platzhalter
+ *  ersetzt und erst nach der Fett/Kursiv-Ersetzung wieder eingesetzt -- so wird ihr Inhalt nicht
+ *  zusaetzlich als Fett/Kursiv interpretiert (z. B. Sternchen in einem Suchstring). Die Platzhalter
+ *  sind lokal zu diesem Aufruf (kein \0-Konflikt mit den Beleg-Marken aus rendereKapitel). */
 export function inline(s) {
-  return s
+  const codes = []
+  let out = s.replace(/`([^`]+)`/g, (_, code) => {
+    codes.push(`<code>${code}</code>`)
+    return `\x01${codes.length - 1}\x01`
+  })
+  out = out
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
     .replace(/_([^_]+)_/g, '<em>$1</em>')
+  return out.replace(/\x01(\d+)\x01/g, (_, i) => codes[Number(i)] || '')
 }
 
 /** Trennzeile einer GFM-Tabelle: nur -/:/| und Leerraum, mindestens ein Bindestrich. */
@@ -52,6 +62,113 @@ function zerlegeTabellenzeile(z) {
  * sicher, weil NUR dieser exakte, feste String erzeugt wird, unabhaengig vom Zellinhalt. */
 function zellinhalt(z) {
   return inline(z).replace(/&lt;br\s*\/?&gt;/gi, '<br>')
+}
+
+/**
+ * Block-Markdown (Ueberschriften, Listen, Zitat, HR, GFM-Tabellen, Absaetze) auf bereits ESCAPETEM
+ * Text -> HTML-String. Kein Claim-/Zitat-Kontext -- das ist der von rendereKapitel (nach dessen
+ * Claim-/Zitat-Substitution, Schritt 3) UND von rendereBlockMarkdown (Live-Verlauf, generische
+ * Dokumentanzeige ohne Belege) gemeinsam genutzte Kern (Befund F-2/V-3, siehe ORIENTIERUNG im
+ * Team-Auftrag: „rendereKapitel kennt Tabellen/Ueberschriften bereits; HR fehlt; der Block-Teil ist
+ * der extrahierbare Kern").
+ */
+function rendereBloeckeAusEscaptem(t) {
+  const zeilen = t.split('\n')
+  const html = []
+  let inListe = false
+  const schliesseListe = () => {
+    if (inListe) {
+      html.push('</ul>')
+      inListe = false
+    }
+  }
+  let i = 0
+  while (i < zeilen.length) {
+    const roh = zeilen[i].trim()
+    if (!roh) {
+      schliesseListe()
+      i++
+      continue
+    }
+    // Tabelle (GFM): Kopfzeile mit | direkt gefolgt von einer Trennzeile aus nur -/:/|. Registerartige
+    // Dokumente (suchauftraege.md, quellen-landkarte.md) sind Tabellen -- ohne diese Erkennung landete
+    // jede Zeile als ein einziger, kaum lesbarer Fliesstext-Absatz mit sichtbaren |-Zeichen (Nutzer-
+    // Befund).
+    if (roh.includes('|') && i + 1 < zeilen.length && istTabellenTrennzeile(zeilen[i + 1].trim())) {
+      schliesseListe()
+      const kopf = zerlegeTabellenzeile(roh)
+      i += 2 // Kopf- und Trennzeile ueberspringen
+      const zeilenZellen = []
+      while (i < zeilen.length && zeilen[i].trim().includes('|')) {
+        zeilenZellen.push(zerlegeTabellenzeile(zeilen[i].trim()))
+        i++
+      }
+      html.push('<table><thead><tr>' + kopf.map((z) => `<th>${zellinhalt(z)}</th>`).join('') + '</tr></thead>')
+      if (zeilenZellen.length) {
+        html.push(
+          '<tbody>' +
+            zeilenZellen.map((cs) => '<tr>' + cs.map((z) => `<td>${zellinhalt(z)}</td>`).join('') + '</tr>').join('') +
+            '</tbody>',
+        )
+      }
+      html.push('</table>')
+      continue
+    }
+    const h = /^(#{1,4})\s+(.*)$/.exec(roh)
+    if (h) {
+      schliesseListe()
+      const stufe = h[1].length + 1 // # -> h2 (Dialogtitel bleibt h3)
+      html.push(`<h${stufe}>${inline(h[2])}</h${stufe}>`)
+      i++
+      continue
+    }
+    // Trennlinie (Befund F-2/V-3): mindestens drei "-", optional mit Leerraum dazwischen
+    // ("- - -" ist ebenfalls gueltiges GFM). Nach dem Escapen unveraendert, da "-" kein HTML-
+    // Sonderzeichen ist.
+    if (/^-\s*-\s*-[-\s]*$/.test(roh)) {
+      schliesseListe()
+      html.push('<hr>')
+      i++
+      continue
+    }
+    if (/^[-*]\s+/.test(roh)) {
+      if (!inListe) {
+        html.push('<ul>')
+        inListe = true
+      }
+      html.push(`<li>${inline(roh.replace(/^[-*]\s+/, ''))}</li>`)
+      i++
+      continue
+    }
+    if (/^&gt;\s?/.test(roh)) {
+      schliesseListe()
+      html.push(`<blockquote>${inline(roh.replace(/^&gt;\s?/, ''))}</blockquote>`)
+      i++
+      continue
+    }
+    schliesseListe()
+    html.push(`<p>${inline(roh)}</p>`)
+    i++
+  }
+  schliesseListe()
+  return html.join('\n')
+}
+
+/**
+ * Rendert einen (moeglicherweise nur teilweise angekommenen) Markdown-Vollpuffer OHNE Claim-/
+ * Zitat-Kontext zu sicherem HTML (Befund F-2/V-3: Live-Verlauf, "Ansehen"-Overlay fuer Nicht-
+ * Kapitel-Dokumente). Reine Funktion ohne eigenen Zustand -- der Aufrufer akkumuliert den Puffer
+ * (ein WebSocket-Ereignis pro Content-Block) und ruft bei jedem Zuwachs erneut mit dem
+ * VOLLSTAENDIGEN bisherigen Text auf; diese Funktion haelt zwischen Aufrufen nichts vor. Eine noch
+ * unvollstaendige Tabelle (Kopfzeile ohne Trennzeile, oder eine halb angekommene Datenzeile) wird
+ * dabei als bestmoeglicher Zwischenstand gezeigt und korrigiert sich beim naechsten Aufruf von
+ * selbst, sobald mehr Text angekommen ist.
+ * @param text Roh-Markdown (z. B. ein Content-Block aus dem Live-Verlauf)
+ */
+export function rendereBlockMarkdown(text) {
+  const bereinigterText = entferneGedankenstriche(text || '')
+  const escaped = escapeHtml(bereinigterText)
+  return rendereBloeckeAusEscaptem(escaped)
 }
 
 /**
@@ -121,77 +238,101 @@ export function rendereKapitel(text, { claims, quellen, zeigeBelege }) {
   // 3. Alles escapen (Platzhalter mit Steuerzeichen ueberleben)
   t = escapeHtml(t)
 
-  // 4. Block-Markdown
-  const zeilen = t.split('\n')
-  const html = []
-  let inListe = false
-  const schliesseListe = () => {
-    if (inListe) {
-      html.push('</ul>')
-      inListe = false
-    }
-  }
-  let i = 0
-  while (i < zeilen.length) {
-    const roh = zeilen[i].trim()
-    if (!roh) {
-      schliesseListe()
-      i++
-      continue
-    }
-    // Tabelle (GFM): Kopfzeile mit | direkt gefolgt von einer Trennzeile aus nur -/:/|. Registerartige
-    // Dokumente (suchauftraege.md, quellen-landkarte.md) sind Tabellen -- ohne diese Erkennung landete
-    // jede Zeile als ein einziger, kaum lesbarer Fliesstext-Absatz mit sichtbaren |-Zeichen (Nutzer-
-    // Befund).
-    if (roh.includes('|') && i + 1 < zeilen.length && istTabellenTrennzeile(zeilen[i + 1].trim())) {
-      schliesseListe()
-      const kopf = zerlegeTabellenzeile(roh)
-      i += 2 // Kopf- und Trennzeile ueberspringen
-      const zeilenZellen = []
-      while (i < zeilen.length && zeilen[i].trim().includes('|')) {
-        zeilenZellen.push(zerlegeTabellenzeile(zeilen[i].trim()))
-        i++
-      }
-      html.push('<table><thead><tr>' + kopf.map((z) => `<th>${zellinhalt(z)}</th>`).join('') + '</tr></thead>')
-      if (zeilenZellen.length) {
-        html.push(
-          '<tbody>' +
-            zeilenZellen.map((cs) => '<tr>' + cs.map((z) => `<td>${zellinhalt(z)}</td>`).join('') + '</tr>').join('') +
-            '</tbody>',
-        )
-      }
-      html.push('</table>')
-      continue
-    }
-    const h = /^(#{1,4})\s+(.*)$/.exec(roh)
-    if (h) {
-      schliesseListe()
-      const stufe = h[1].length + 1 // # -> h2 (Dialogtitel bleibt h3)
-      html.push(`<h${stufe}>${inline(h[2])}</h${stufe}>`)
-      i++
-      continue
-    }
-    if (/^[-*]\s+/.test(roh)) {
-      if (!inListe) {
-        html.push('<ul>')
-        inListe = true
-      }
-      html.push(`<li>${inline(roh.replace(/^[-*]\s+/, ''))}</li>`)
-      i++
-      continue
-    }
-    if (/^&gt;\s?/.test(roh)) {
-      schliesseListe()
-      html.push(`<blockquote>${inline(roh.replace(/^&gt;\s?/, ''))}</blockquote>`)
-      i++
-      continue
-    }
-    schliesseListe()
-    html.push(`<p>${inline(roh)}</p>`)
-    i++
-  }
-  schliesseListe()
+  // 4. Block-Markdown (gemeinsamer Kern mit rendereBlockMarkdown, siehe rendereBloeckeAusEscaptem)
+  const blockHtml = rendereBloeckeAusEscaptem(t)
 
   // 5. Platzhalter durch sichere Beleg-Schnipsel ersetzen (exakt symmetrisch zu platz() oben)
-  return html.join('\n').replace(/\0(\d+)\0/g, (_, i) => marken[Number(i)] || '')
+  return blockHtml.replace(/\0(\d+)\0/g, (_, i) => marken[Number(i)] || '')
+}
+
+/**
+ * Parst RFC-4180-CSV-Text zu Zeilen von Zellen (Roh-Strings, ungetrimmt bis auf Rand-Whitespace).
+ * Eigenstaendige Kopie der Grammatik aus gui/server/projekt.mjs (parseCsv) -- bewusst NICHT von dort
+ * importiert, weil dieses Modul im Browser laeuft und Server-Code getrennt gehalten wird (siehe
+ * Team-Auftrag, Befund V-1). Behandelt gequotete Felder mit eingebetteten Kommas/Zeilenumbruechen
+ * und "" als escapetes Anfuehrungszeichen; ein verirrtes " MITTEN in einem sonst unquotierten Feld
+ * bleibt literal (sonst verschluckt es bis zum naechsten " den Rest des Textes).
+ */
+function parseCsvZeilen(text) {
+  if (!text || !text.trim()) return []
+  const rows = []
+  let row = []
+  let field = ''
+  let quoted = false
+  let i = 0
+  const push = () => {
+    row.push(field.trim())
+    field = ''
+  }
+  const endRow = () => {
+    push()
+    if (row.length > 1 || row[0] !== '') rows.push(row)
+    row = []
+  }
+  while (i < text.length) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field += '"'
+          i += 2
+          continue
+        }
+        quoted = false
+        i++
+        continue
+      }
+      field += c
+      i++
+      continue
+    }
+    if (c === '"') {
+      if (field.trim() === '') {
+        field = ''
+        quoted = true
+        i++
+        continue
+      }
+      field += c
+      i++
+      continue
+    }
+    if (c === ',') {
+      push()
+      i++
+      continue
+    }
+    if (c === '\r') {
+      i++
+      continue
+    }
+    if (c === '\n') {
+      endRow()
+      i++
+      continue
+    }
+    field += c
+    i++
+  }
+  if (field !== '' || row.length) endRow()
+  return rows
+}
+
+/**
+ * Rendert CSV-Text (RFC 4180, gequotete/kommareiche Felder) als sichere HTML-<table> (Befund V-1:
+ * "Quellen-Register ansehen" zeigte bisher rohen CSV-Text). Erste Zeile ist die Kopfzeile. Jede
+ * Zelle wird escaped, nie als HTML interpretiert -- kein Beleg-/Inline-Markdown noetig, CSV-Zellen
+ * sind reiner Text.
+ */
+export function rendereCsvTabelle(text) {
+  const zeilen = parseCsvZeilen(text)
+  if (!zeilen.length) return '<p><em>(keine Daten)</em></p>'
+  const [kopf, ...rest] = zeilen
+  const thead = '<thead><tr>' + kopf.map((z) => `<th>${escapeHtml(z)}</th>`).join('') + '</tr></thead>'
+  const tbody = rest.length
+    ? '<tbody>' +
+      rest.map((r) => '<tr>' + kopf.map((_, idx) => `<td>${escapeHtml(r[idx] ?? '')}</td>`).join('') + '</tr>').join('') +
+      '</tbody>'
+    : ''
+  return `<table>${thead}${tbody}</table>`
 }
