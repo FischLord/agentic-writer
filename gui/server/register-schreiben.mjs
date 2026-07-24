@@ -27,6 +27,7 @@
  * Fehlermeldungen gehen unveraendert an einen Laien in der Oberflaeche — Klartext, kein Jargon.
  */
 import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config.mjs'
 import { parseCsv } from './projekt.mjs'
@@ -294,6 +295,18 @@ export async function findeSchluesselReferenzen(key) {
 let schreibKette = Promise.resolve()
 let schreibZaehler = 0
 
+/**
+ * Haengt eine Aufgabe hinten an die Schreib-Kette. Auch reine LESE-Aufgaben gehoeren hier hinein,
+ * wenn sie den Zustand der Datei BEURTEILEN (Integritaetspruefung): sonst koennte die Pruefung
+ * zwischen Lesen und Schreiben einer laufenden Korrektur hineinsehen und einen Zwischenstand als
+ * Drift melden. Ein Fehler beendet die Serialisierung nicht (wie in runs.mjs).
+ */
+function inSchreibkette(fn) {
+  const lauf = schreibKette.then(fn, fn)
+  schreibKette = lauf.then(() => {}, () => {})
+  return lauf
+}
+
 /** Atomar: erst in eine eigene Temp-Datei, dann umbenennen. Kein halb geschriebenes Register. */
 async function schreibeAtomar(ziel, inhalt) {
   const tmp = `${ziel}.${process.pid}.${schreibZaehler++}.tmp`
@@ -342,11 +355,9 @@ async function ergaenzeDecisions({ key, statusAlt, statusNeu, grund }) {
  * glaubt, sein Grund sei irgendwo festgehalten, wenn er es nicht ist.
  */
 export function korrigiereQuelle(eingabe) {
-  const lauf = schreibKette.then(() => fuehreKorrekturAus(eingabe), () => fuehreKorrekturAus(eingabe))
-  // Kette weiterfuehren, den Fehler dort schlucken (wie in runs.mjs) — ein abgelehnter Versuch darf
-  // die Serialisierung nicht beenden. Der Aufrufer bekommt den echten Ausgang ueber `lauf`.
-  schreibKette = lauf.then(() => {}, () => {})
-  return lauf
+  // Die Kette umschliesst das ganze Lesen-Pruefen-Schreiben, nicht nur den Write: zwei Korrekturen
+  // kurz hintereinander laesen sonst beide dieselbe alte Fassung.
+  return inSchreibkette(() => fuehreKorrekturAus(eingabe))
 }
 
 async function fuehreKorrekturAus({ key, aenderungen, grund } = {}) {
@@ -406,4 +417,226 @@ async function fuehreKorrekturAus({ key, aenderungen, grund } = {}) {
   }
 
   return { quelle: pruefung.zeile, decisionsGeschrieben, hinweis }
+}
+
+// ---------------------------------------------------------------- Integritaet des Registers
+/**
+ * Warum es diesen Abschnitt gibt (Befund T-2 des echten Durchlaufs):
+ *
+ * Dieses Modul ist der EINE sichere Schreibweg — es gibt aber einen zweiten, den es nicht
+ * kontrolliert: den der Agenten. `/scan-quellen` (Schritt 4) und die Statuswechsel aus
+ * `/pruefe-quellen` schreiben das Register per rohem Write/Edit eines Modells, ohne
+ * serialisiereCsv(). Beobachtet wurde dabei genau das, was ein solcher Weg erwarten laesst: Nach
+ * einem Re-Scan standen 9 statt 10 Zeilen in der Datei, eine vom Menschen als VERWORFEN
+ * bestaetigte Quelle war weg. Nichts hat Alarm geschlagen — validate-citations.py kann das gar
+ * nicht bemerken, weil auf eine verworfene Quelle definitionsgemaess kein [@key] zeigt.
+ *
+ * Der Verlust laesst sich von hier aus nicht VERHINDERN (der Agent schreibt an diesem Modul
+ * vorbei), aber er laesst sich unmoeglich still machen: Der Motor liest vor dem Lauf einen
+ * Schnappschuss und vergleicht ihn nach dem Lauf. Was danach fehlt, wird benannt.
+ *
+ * Drei Regeln, die diesen Abschnitt formen:
+ *   1. NICHTS WIRD ERFUNDEN (Grundgesetz 3). Die Pruefung schreibt nie zurueck. Sie zitiert
+ *      hoechstens den Vorher-Stand, den der Server VOR dem Lauf selbst aus der Datei gelesen hat —
+ *      das ist ein Beleg, keine Rekonstruktion. Ob die Zeile wieder ins Register gehoert,
+ *      entscheidet der Mensch.
+ *   2. KEIN GATE. Es wird nichts blockiert und kein Lauf als fehlgeschlagen markiert; die Pruefung
+ *      meldet. Ein Gate, das gute Laeufe kaputtmacht, wird abgeschaltet statt repariert.
+ *   3. KEIN FALSCHALARM AUF DEM NORMALWEG. Hinzugefuegte Zeilen (jeder Scan!), Statuswechsel und
+ *      neue Notizen sind der Alltag und melden nichts. Gemeldet wird nur, was VERSCHWINDET oder
+ *      strukturell kaputt ist.
+ */
+
+/**
+ * Der Vergleichsstand: geparste Zeilen plus Kopf. Bewusst der Blick des LESERS (parseCsv), nicht
+ * der rohe Text — verglichen wird, was der Rest des Systems in der Datei sieht. Genau da faellt
+ * eine von einem unterminierten Anfuehrungszeichen verschluckte Zeile auf.
+ */
+export function registerSchnappschuss(text) {
+  const { header, rows } = parseCsv(text || '')
+  return { kopf: header, zeilen: rows, anzahl: rows.length }
+}
+
+/**
+ * Schnappschuss vor dem Lauf — bewusst SYNCHRON. Der Motor nimmt ihn in starte(), und zwar in
+ * demselben Zug, in dem er sich fuer den Lauf riegelt: ein await an dieser Stelle risse ein Fenster
+ * auf, in dem ein zweiter Start durchschluepfen koennte. Die Datei ist klein und liegt lokal.
+ * Fehlt sie (neues Projekt), ist die Antwort `null` = "kein Vorher-Stand, also keine Aussage".
+ */
+export function liesRegisterSchnappschussSync() {
+  try {
+    return registerSchnappschuss(fsSync.readFileSync(PATHS.quellenRegister, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Eine einzelne Zeile so, wie sie vor dem Lauf in der Datei stand (ohne Kopfzeile). */
+function zeileAlsCsv(kopf, zeile) {
+  const spalten = kopf && kopf.length ? kopf : Object.keys(zeile || {})
+  const text = serialisiereCsv(spalten, [zeile])
+  return text.slice(text.indexOf('\n') + 1).trimEnd()
+}
+
+/** "(Müller, 2021, Status GESCANNT)" — damit der Mensch die Quelle wiedererkennt, ohne die Datei zu oeffnen. */
+function kurzbeschreibung(zeile) {
+  const wer = [normalisiere(zeile?.autor), normalisiere(zeile?.jahr)].filter(Boolean).join(', ')
+  const status = normalisiere(zeile?.status).toUpperCase()
+  const teile = [wer, status ? `Status ${status}` : ''].filter(Boolean)
+  return teile.length ? ` (${teile.join(', ')})` : ''
+}
+
+/**
+ * Was hat sich zwischen zwei Schnappschuessen VERLOREN? Reine Funktion, kein I/O — die Regel steht
+ * an einer Stelle und ist einzeln testbar.
+ *
+ * Ohne Vorher-Stand gibt es bewusst KEINE Befunde: Ein Register, das man vorher nicht gelesen hat,
+ * laesst sich nicht beurteilen, und Raten waere hier dasselbe wie Erfinden.
+ */
+export function vergleicheRegister(vorher, nachher) {
+  const befunde = []
+  if (!vorher || !nachher) return befunde
+  const vorherZeilen = vorher.zeilen || []
+  const nachherZeilen = nachher.zeilen || []
+  const keyVon = (z) => normalisiere(z?.key)
+
+  // 1. Namentlich verschwundene Quellen — der Kern des Befundes.
+  const jetzt = new Set(nachherZeilen.map(keyVon).filter(Boolean))
+  let verschwunden = 0
+  for (const z of vorherZeilen) {
+    const key = keyVon(z)
+    if (!key || jetzt.has(key)) continue
+    verschwunden++
+    befunde.push({
+      art: 'zeile_verschwunden',
+      schwere: 'ernst',
+      key,
+      zeileVorher: { ...z },
+      csvVorher: zeileAlsCsv(vorher.kopf, z),
+      text:
+        `Die Quelle "${key}"${kurzbeschreibung(z)} stand vor diesem Lauf im Quellen-Register ` +
+        `und fehlt jetzt.`,
+    })
+  }
+
+  // 2. Zeilen ohne Schluessel koennen unter (1) nicht auffallen. Gezaehlt wird deshalb gegen die
+  //    MINDEST-Zeilenzahl: jede Zeile von vorher, die nicht unter (1) gemeldet wurde, muss es noch
+  //    geben. Hinzugekommene Zeilen erhoehen die Zahl nur — ein Scan loest das nie aus.
+  const mindestens = vorherZeilen.length - verschwunden
+  if (nachherZeilen.length < mindestens) {
+    const anzahl = mindestens - nachherZeilen.length
+    befunde.push({
+      art: 'zeilen_fehlen',
+      schwere: 'ernst',
+      anzahl,
+      text:
+        `Im Quellen-Register fehlen ${anzahl} Zeile(n), die sich keiner benannten Quelle zuordnen ` +
+        `lassen (vor dem Lauf: ${vorherZeilen.length} Zeilen, jetzt: ${nachherZeilen.length}).`,
+    })
+  }
+
+  // 3. Doppelte Schluessel: nie legitim. Sie machen jede spaetere Korrektur unmoeglich
+  //    (pruefeQuellenAenderung verweigert dann die Arbeit) und im Text waeren [@key] nicht mehr
+  //    eindeutig zuzuordnen.
+  const gesehen = new Set()
+  const gemeldet = new Set()
+  for (const z of nachherZeilen) {
+    const key = keyVon(z)
+    if (!key) continue
+    if (gesehen.has(key) && !gemeldet.has(key)) {
+      gemeldet.add(key)
+      befunde.push({
+        art: 'doppelter_schluessel',
+        schwere: 'ernst',
+        key,
+        text: `Der Zitierschluessel "${key}" steht jetzt mehrfach im Quellen-Register.`,
+      })
+    }
+    gesehen.add(key)
+  }
+
+  // 4. Ein Zeilenumbruch MITTEN in einem Feld ist die Handschrift des Verlusts aus (1): ein
+  //    unterminiertes Anfuehrungszeichen in einer kommareichen Notiz zieht die naechste
+  //    Registerzeile mit ins Feld. Der eigene Schreibweg erzeugt das nie (normalisiere() macht aus
+  //    Umbruechen Leerzeichen) — es kann also nur von einem rohen Write stammen. Fuer sich allein
+  //    ist es aber nur ein Verdacht (ein Agent DARF eine mehrzeilige Notiz schreiben, ohne dass
+  //    etwas verloren geht), darum nur ein Hinweis. Zusammen mit (1) ist es die Erklaerung.
+  for (const z of nachherZeilen) {
+    const spalte = Object.keys(z || {}).find((s) => /[\r\n]/.test(String(z[s] ?? '')))
+    if (!spalte) continue
+    befunde.push({
+      art: 'feld_mit_umbruch',
+      schwere: 'hinweis',
+      key: keyVon(z) || null,
+      text:
+        `In der Zeile "${keyVon(z) || '(ohne Schluessel)'}" steht ein Zeilenumbruch mitten im Feld ` +
+        `"${spalte}". So sieht es aus, wenn zwei Registerzeilen zu einer verschmolzen sind.`,
+    })
+  }
+
+  // 5. Eine weggefallene Spalte verschiebt die Bedeutung ALLER Werte dahinter, ohne dass die Datei
+  //    kaputt aussieht.
+  const kopfJetzt = new Set((nachher.kopf || []).map((s) => normalisiere(s)))
+  const fehlendeSpalten = (vorher.kopf || [])
+    .map((s) => normalisiere(s))
+    .filter((s) => s && !kopfJetzt.has(s))
+  if (fehlendeSpalten.length) {
+    befunde.push({
+      art: 'spalte_fehlt',
+      schwere: 'ernst',
+      spalten: fehlendeSpalten,
+      text: `Im Quellen-Register fehlt jetzt die Spalte "${fehlendeSpalten.join('", "')}".`,
+    })
+  }
+
+  return befunde
+}
+
+/**
+ * Der Vergleich gegen die echte Datei — nach einem Lauf aufzurufen, nie waehrend einer laeuft.
+ * Laeuft in der Schreib-Kette, damit er nie in eine halb ausgefuehrte menschliche Korrektur
+ * hineinliest. Ohne Vorher-Schnappschuss: keine Aussage.
+ */
+export function pruefeRegisterDrift(vorher) {
+  if (!vorher) return Promise.resolve([])
+  return inSchreibkette(async () => {
+    const text = await liesText(PATHS.quellenRegister)
+    if (text === null) {
+      return [
+        {
+          art: 'register_fehlt',
+          schwere: 'ernst',
+          text:
+            'Das Quellen-Register (projekt/research/quellen-register.csv) war vor diesem Lauf da ' +
+            'und ist jetzt nicht mehr auffindbar.',
+        },
+      ]
+    }
+    return vergleicheRegister(vorher, registerSchnappschuss(text))
+  })
+}
+
+/**
+ * Befunde als Klartext fuer die Oberflaeche — eine Nutzerin ohne Systemkenntnis muss daraus
+ * ableiten koennen, was passiert ist und was jetzt ihre Aufgabe ist. Ausdruecklich steht dabei,
+ * dass NICHTS automatisch repariert wurde: Die Entscheidung ueber eine Quelle ist menschlich.
+ * `null`, wenn es nichts zu melden gibt (der Normalfall — dann bleibt die Oberflaeche still).
+ */
+export function beschreibeBefunde(befunde) {
+  const liste = (befunde || []).filter(Boolean)
+  if (!liste.length) return null
+  const zeilen = liste.map((b) => {
+    const beleg = b.csvVorher ? `\n  Stand vor dem Lauf: \`${b.csvVorher}\`` : ''
+    return `- ${b.text}${beleg}`
+  })
+  const ernst = liste.some((b) => b.schwere === 'ernst')
+  return [
+    ernst
+      ? '**⚠ Automatische Prüfung des Quellen-Registers: dabei ist etwas verloren gegangen.**'
+      : '**⚠ Automatische Prüfung des Quellen-Registers: das sieht auffällig aus.**',
+    ...zeilen,
+    'Nichts wurde automatisch geändert oder wiederhergestellt. Bitte sieh in ' +
+      'projekt/research/quellen-register.csv nach und trage den Eintrag von Hand wieder ein, ' +
+      'falls er dort fehlt.',
+  ].join('\n')
 }

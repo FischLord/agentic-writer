@@ -19,7 +19,7 @@ const tmp = path.join(os.tmpdir(), 'gui-engine-test-' + process.pid)
 process.env.GUI_STATE_DIR = tmp
 process.env.AGENTIC_WRITER_REPO = tmp // egal, wir fahren kein echtes SDK
 
-const { Engine } = await import('./engine.mjs')
+const { Engine, OHNE_ZUORDNUNG } = await import('./engine.mjs')
 const runs = await import('./runs.mjs')
 
 /** Baut einen Fake-query, der eine vorgegebene Message-Folge liefert. */
@@ -797,10 +797,16 @@ test('modelUsage aus zwei Turns desselben Laufs wird je Modell ADDIERT, nicht ue
   assert.equal(engine.tokenSummen.has(run.id), false)
 })
 
-test('Lauf ohne modelUsage vom SDK: Eintrag traegt gar kein `modelle`-Feld, kein Absturz', async () => {
-  // Aeltere SDK-Versionen (und jede Fake-Message) liefern kein modelUsage. Dann soll das Feld ganz
-  // fehlen statt als leeres Objekt dazustehen — Leser muessen ohnehin mit Alt-Eintraegen ohne
-  // Aufschluesselung umgehen; ein leeres Objekt waere nur ein dritter Fall mehr.
+test('Lauf ohne modelUsage vom SDK: die Tokens stehen unter `ohne Zuordnung` statt aus der Aufschluesselung zu verschwinden', async () => {
+  // BEFUND T-1, und zugleich die bewusste Umkehrung der frueheren Erwartung an dieser Stelle:
+  // Bisher hiess es hier "ohne modelUsage traegt der Eintrag GAR KEIN modelle-Feld". Das war fuer
+  // sich schluessig (nichts erfinden, was das SDK nicht geliefert hat), hat aber genau den Fehler
+  // erzeugt, der im echten Lauf sichtbar wurde: Die Kopfzeile summierte 14583k Token, die
+  // Modellzeilen darunter nur 4186k. Die Differenz waren abgestuerzte Laeufe, deren Tokens gezaehlt,
+  // aber nirgends aufgeschluesselt wurden — der teuerste Teil des Verbrauchs war unsichtbar.
+  // Neue Regel: Was sich keinem Modell zuordnen laesst, wird als solches BENANNT, nicht
+  // weggelassen. Erfunden wird dabei nichts — die Restgroesse ist eine Subtraktion aus zwei
+  // gemessenen Zahlen.
   const engine = new Engine(fakeQuery(() => [initMsg('sess-ohne-modelle'), toolMsg('Read', { file_path: 'a' }, { input_tokens: 10, output_tokens: 5 }), resultMsg(false)]))
   const ev = sammle(engine)
   const run = await runs.erstelleRun({ art: 'test-modelle', titel: 'Ohne Aufschluesselung' })
@@ -809,7 +815,198 @@ test('Lauf ohne modelUsage vom SDK: Eintrag traegt gar kein `modelle`-Feld, kein
 
   const eintrag = await warteAufHistorie(run.id)
   assert.ok(eintrag, 'Eintrag muss trotzdem geschrieben werden')
-  assert.equal('modelle' in eintrag, false, 'kein leeres modelle-Objekt schreiben')
   assert.equal(eintrag.inputTokens, 10)
   assert.equal(eintrag.outputTokens, 5)
+  assert.deepEqual(Object.keys(eintrag.modelle), [OHNE_ZUORDNUNG])
+  assert.deepEqual(eintrag.modelle[OHNE_ZUORDNUNG], { inputTokens: 10, outputTokens: 5, kostenUsd: 0.01 })
+})
+
+test('teilweise zugeordneter Lauf: die Restgroesse schliesst die Luecke zur Gesamtsumme genau', async () => {
+  // Der echte Fall aus BEFUND T-1: Turn 1 endet regulaer und liefert modelUsage, Turn 2 verbrennt
+  // weitere Tokens und stuerzt VOR der result-Message ab (hier: der Message-Strom endet einfach).
+  // Ohne Restgroesse zaehlten diese Tokens nur in die Gesamtsumme und in keine Modellzeile.
+  let turn = 0
+  const engine = new Engine(function () {
+    const msgs = turn++ === 0
+      ? [
+          initMsg('sess-rest'),
+          toolMsg('Read', { file_path: 'a' }, { input_tokens: 100, output_tokens: 50 }),
+          {
+            type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.02,
+            modelUsage: { 'claude-opus-4-8': { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.02 } },
+          },
+        ]
+      : [toolMsg('Read', { file_path: 'b' }, { input_tokens: 30, output_tokens: 20 })] // Absturz vor dem result
+    return (async function* () { for (const m of msgs) yield m })()
+  })
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test-modelle', titel: 'Rest' })
+  await engine.starte(run, 'los', async (frisch) => (frisch.freigegebeneTore.includes(1) ? null : { tor: 1, frage: 'x' }))
+  await warteAuf(() => ev.some((e) => e.art === 'tor'))
+  await engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' })
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+
+  const eintrag = await warteAufHistorie(run.id)
+  assert.equal(eintrag.inputTokens, 130)
+  assert.equal(eintrag.outputTokens, 70)
+  assert.deepEqual(eintrag.modelle[OHNE_ZUORDNUNG], { inputTokens: 30, outputTokens: 20, kostenUsd: 0 })
+  // Die Abnahme des Befundes: die Aufschluesselung geht sichtbar zur Gesamtsumme auf.
+  const werte = Object.values(eintrag.modelle)
+  assert.equal(werte.reduce((s, m) => s + m.inputTokens, 0), eintrag.inputTokens)
+  assert.equal(werte.reduce((s, m) => s + m.outputTokens, 0), eintrag.outputTokens)
+})
+
+test('vollstaendig zugeordneter Lauf bekommt KEINE Restzeile', async () => {
+  // Gegenprobe: Die Restzeile darf nicht bei jedem gesunden Lauf als raetselhafter Posten auftauchen.
+  const engine = new Engine(fakeQuery(() => [
+    initMsg('sess-voll'),
+    toolMsg('Read', { file_path: 'a' }, { input_tokens: 40, cache_read_input_tokens: 60, output_tokens: 20 }),
+    {
+      type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.03,
+      modelUsage: { 'claude-sonnet-5': { inputTokens: 40, outputTokens: 20, cacheReadInputTokens: 60, cacheCreationInputTokens: 0, costUSD: 0.03 } },
+    },
+  ]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'test-modelle', titel: 'Vollstaendig' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+
+  const eintrag = await warteAufHistorie(run.id)
+  assert.deepEqual(Object.keys(eintrag.modelle), ['claude-sonnet-5'])
+  assert.equal(OHNE_ZUORDNUNG in eintrag.modelle, false)
+})
+
+// ---------------------------------------------------------------- Register-Drift (BEFUND T-2)
+//
+// Der Agenten-Schreibweg ins quellen-register.csv (roher Write/Edit aus /scan-quellen bzw.
+// /pruefe-quellen) kann eine Zeile verlieren, ohne dass irgendetwas Alarm schlaegt. Der Motor
+// nimmt darum beim Start einen Schnappschuss und vergleicht ihn nach dem Lauf. Diese Tests
+// pruefen die drei Bedingungen, unter denen das ueberhaupt vertretbar ist: es meldet den Verlust,
+// es meldet NICHTS im Normalfall, und es laeuft NIE, solange der Lauf noch laeuft.
+
+const REGISTER_DATEI = path.join(tmp, 'projekt', 'research', 'quellen-register.csv')
+const REG_KOPF = 'key,autor,jahr,auflage,titel,typ,datei,relevanz,status,geprueft_von,notiz'
+const REG_DWECK = 'dweck2017,Dweck,2017,,"Selbstbild, oder: Mindset",monografie,dweck.pdf,hoch,CITABLE,quellenpruefer,einschlaegig'
+const REG_JANKER = 'janker2014,Janker,2014,,Praxisratgeber,monografie,janker.pdf,niedrig,VERWORFEN,mensch,"kein Peer-Review, populaerwissenschaftlich, vgl. decisions.md"'
+
+function schreibeRegister(zeilen) {
+  fs.mkdirSync(path.dirname(REGISTER_DATEI), { recursive: true })
+  fs.writeFileSync(REGISTER_DATEI, [REG_KOPF, ...zeilen].join('\n') + '\n', 'utf8')
+}
+
+/** Ein Fake-Lauf, der als Seiteneffekt am Register schreibt — so wie es ein Agent roh tut. */
+function fakeQueryMitRegisterEdit(zeilenProTurn, msgsProTurn) {
+  let turn = 0
+  return function () {
+    const t = turn++
+    return (async function* () {
+      const zeilen = zeilenProTurn(t)
+      if (zeilen) schreibeRegister(zeilen)
+      for (const m of msgsProTurn(t)) yield m
+    })()
+  }
+}
+
+const driftEreignisse = (ev) => ev.filter((e) => e.pruefung === 'register')
+
+test('Register verliert waehrend des Laufs eine Zeile: der Verlust wird nach dem sauberen Ende laut gemeldet', async () => {
+  schreibeRegister([REG_DWECK, REG_JANKER])
+  const engine = new Engine(fakeQueryMitRegisterEdit(
+    () => [REG_DWECK], // der Agent schreibt die Datei neu und laesst janker2014 weg
+    () => [initMsg('sess-drift'), textMsg('fertig'), resultMsg(false)],
+  ))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen einlesen' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+
+  const drift = driftEreignisse(ev)
+  assert.equal(drift.length, 1, 'genau eine Meldung')
+  assert.equal(drift[0].schwere, 'ernst')
+  assert.match(drift[0].text, /janker2014/)
+  assert.match(drift[0].text, /VERWORFEN/, 'der Vorher-Stand wird zitiert, damit der Mensch entscheiden kann')
+  assert.equal(drift[0].befunde[0].art, 'zeile_verschwunden')
+  // Vor dem lauf_ende, damit die Meldung noch zum Lauf gehoert und nicht ins Leere faellt.
+  assert.ok(ev.indexOf(drift[0]) < ev.findIndex((e) => e.art === 'lauf_ende'))
+  // Harte Grenze: der Motor stellt nichts wieder her.
+  assert.equal(fs.readFileSync(REGISTER_DATEI, 'utf8').includes('janker2014'), false)
+  // Und der Lauf selbst bleibt erfolgreich — die Pruefung ist kein Gate.
+  assert.equal((await runs.findRun(run.id)).zustand, 'FERTIG')
+})
+
+test('Ein Scan, der nur Quellen HINZUFUEGT, meldet nichts', async () => {
+  schreibeRegister([REG_DWECK])
+  const engine = new Engine(fakeQueryMitRegisterEdit(
+    () => [REG_DWECK, REG_JANKER],
+    () => [initMsg('sess-add'), textMsg('fertig'), resultMsg(false)],
+  ))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen einlesen' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.deepEqual(driftEreignisse(ev), [])
+})
+
+test('Abgestuerzter Lauf: KEINE Registerpruefung (der Stand ist unfertig, jede Meldung waere geraten)', async () => {
+  schreibeRegister([REG_DWECK, REG_JANKER])
+  const engine = new Engine(fakeQueryMitRegisterEdit(
+    () => [REG_DWECK],
+    () => [initMsg('sess-fehler'), resultMsg(true)],
+  ))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen einlesen' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.equal(ev.find((e) => e.art === 'lauf_ende').zustand, 'FEHLER')
+  assert.deepEqual(driftEreignisse(ev), [])
+})
+
+test('Tor-Pause ist kein Lauf-Ende: waehrend der Lauf noch laeuft, wird nicht geprueft', async () => {
+  // Die heikelste Invariante: eine runId ueberspannt mehrere Turns. Wuerde nach dem ERSTEN Turn
+  // geprueft, meldete das System einen Zwischenstand (der Agent traegt die Quellen ja erst nach der
+  // Freigabe fertig ein) — ein Fehlalarm mitten im laufenden Auftrag.
+  schreibeRegister([REG_DWECK, REG_JANKER])
+  const engine = new Engine(fakeQueryMitRegisterEdit(
+    (t) => (t === 0 ? [REG_DWECK] : null), // Turn 1 verliert die Zeile, Turn 2 aendert nichts mehr
+    (t) => (t === 0 ? [initMsg('sess-tor'), textMsg('Vorschlag')] : [textMsg('erledigt'), resultMsg(false)]),
+  ))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'pruefe-quellen', titel: 'Quellen pruefen' })
+  await engine.starte(run, 'los', async (frisch) => (frisch.freigegebeneTore.includes(1) ? null : { tor: 1, frage: 'Passt das?' }))
+  await warteAuf(() => ev.some((e) => e.art === 'tor'))
+  assert.deepEqual(driftEreignisse(ev), [], 'am Tor darf noch nichts gemeldet werden')
+  assert.equal((await runs.findRun(run.id)).zustand, 'WARTET_AUF_TOR')
+
+  await engine.torEntscheidung(run.id, { freigegeben: true, kommentar: '' })
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  const drift = driftEreignisse(ev)
+  assert.equal(drift.length, 1, 'erst am Ende des GANZEN Laufs genau einmal')
+  assert.match(drift[0].text, /janker2014/)
+})
+
+test('starte() ohne Tor-Pruefer: der Fallback rekonstruiert ihn aus dem Lauf, statt zu stuerzen', async () => {
+  // Der dritte Parameter ist optional, und der Fallback ist kein Luxus: Ein Pruefer ist eine
+  // Closure im Speicher, ein Lauf ueberdauert einen Serverneustart. Wer `starte()` ohne Pruefer
+  // aufruft, bekommt sonst einen Lauf, der an KEINEM menschlichen Tor mehr anhaelt — und das waere
+  // eine Verletzung von Grundgesetz 4, nicht bloss ein Komfortverlust. Geprueft wird deshalb nicht
+  // nur "stuerzt nicht ab", sondern dass der rekonstruierte Pruefer wirklich TOR 1 stellt.
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-fallback'), textMsg('Vorschlag fuer die Frage'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'forschungsfrage', titel: 'Frage' })
+  await engine.starte(run, 'los') // KEIN dritter Parameter
+  await warteAuf(() => ev.some((e) => e.art === 'tor'))
+  assert.equal(ev.find((e) => e.art === 'tor').tor, 1)
+  assert.equal((await runs.findRun(run.id)).zustand, 'WARTET_AUF_TOR')
+  await engine.abbrechen(run.id)
+})
+
+test('Ohne Register (neues Projekt) laeuft alles wie bisher', async () => {
+  fs.rmSync(REGISTER_DATEI, { force: true })
+  const engine = new Engine(fakeQuery(() => [initMsg('sess-ohne-register'), textMsg('fertig'), resultMsg(false)]))
+  const ev = sammle(engine)
+  const run = await runs.erstelleRun({ art: 'scan-quellen', titel: 'Quellen einlesen' })
+  await engine.starte(run, 'los', async () => null)
+  await warteAuf(() => ev.some((e) => e.art === 'lauf_ende'))
+  assert.deepEqual(driftEreignisse(ev), [])
+  assert.equal(ev.find((e) => e.art === 'lauf_ende').zustand, 'FERTIG')
 })

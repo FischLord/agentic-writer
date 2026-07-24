@@ -24,6 +24,11 @@ import * as runs from './runs.mjs'
 import { torPrueferFuer } from './tor-pruefer.mjs'
 import { schreibeEreignis } from './verlauf-persistenz.mjs'
 import { vermerkeLauf } from './token-historie.mjs'
+import {
+  liesRegisterSchnappschussSync,
+  pruefeRegisterDrift,
+  beschreibeBefunde,
+} from './register-schreiben.mjs'
 
 // Wie oft der Motor einen unfertigen Schritt (Kapitel/Reviews fehlen noch) automatisch fortsetzt,
 // bevor er aufgibt. Ohne Deckel liefe ein Agent, der den Schritt partout nicht abschliesst, endlos
@@ -129,6 +134,14 @@ function werkzeugSignatur(ev) {
  * Kapitel). Siehe torEntscheidung()/nachricht(). */
 const TERMINAL_ZUSTAENDE = new Set([runs.ZUSTAND.FERTIG, runs.ZUSTAND.FEHLER, runs.ZUSTAND.ABGEBROCHEN])
 
+/**
+ * Schluessel der Restgroesse in der Modell-Aufschluesselung eines Historien-Eintrags (Befund T-1):
+ * die Tokens, die das SDK zwar gezaehlt, aber keinem Modell zugeordnet hat. Ein eigener Schluessel
+ * statt einer Verteilung auf die bekannten Modelle — welchem Modell sie zufielen, WEISS niemand,
+ * und geraten waere hier dasselbe wie erfunden.
+ */
+export const OHNE_ZUORDNUNG = '__ohne_zuordnung__'
+
 export class Engine extends EventEmitter {
   /**
    * @param queryFn  die SDK-query-Funktion. Standardmaessig das echte SDK; Tests reichen einen
@@ -140,7 +153,8 @@ export class Engine extends EventEmitter {
     this.aktiv = null // { runId, abort } — der gerade laufende Turn
     // Tor-Pruefer gehoeren zum LAUF, nicht zum Turn: sie muessen die Tor-Pause ueberdauern,
     // sonst haelt ein /kapitel-Lauf nach TOR 3 nie an TOR 4 an. Nach Serverneustart sind sie
-    // weg (Closures im Speicher) -> weiterPruefer-Fallback greift.
+    // weg (Closures im Speicher) -> _sichereTorPruefer() baut sie per torPrueferFuer(run) allein
+    // aus dem persistierten Lauf-Zustand wieder auf (siehe tor-pruefer.mjs).
     this.torPruefer = new Map() // runId -> async (run) => ({tor, frage} | {fortsetzen} | null)
     // Zaehlt je Lauf, wie oft ein unfertiger Schritt automatisch fortgesetzt wurde (Deckel gegen
     // Endlosschleifen). runId -> Anzahl. Wird geleert, sobald ein Tor/Ende erreicht ist.
@@ -157,6 +171,12 @@ export class Engine extends EventEmitter {
     // und geleert.
     this.tokenSummen = new Map()
     this.on('ereignis', (runId, ev) => this._trackKosten(runId, ev))
+    // Stand des quellen-register.csv beim START eines Laufs (Befund T-2). Der Vergleich am Ende
+    // macht einen still verlorenen Eintrag sichtbar. runId -> Schnappschuss (oder null).
+    this.registerSchnappschuesse = new Map()
+    this.on('ereignis', (runId, ev) => {
+      if (ev.art === 'lauf_ende') this.registerSchnappschuesse.delete(runId)
+    })
   }
 
   _trackKosten(runId, ev) {
@@ -178,6 +198,7 @@ export class Engine extends EventEmitter {
     } else if (ev.art === 'lauf_ende') {
       this.tokenSummen.delete(runId)
       if (summe.input || summe.output || summe.kostenUsd) {
+        const modelle = mitRestgroesse(summe)
         runs
           .findRun(runId)
           .then((run) =>
@@ -189,10 +210,10 @@ export class Engine extends EventEmitter {
               inputTokens: summe.input,
               outputTokens: summe.output,
               kostenUsd: summe.kostenUsd,
-              // Optionales Feld: hat kein Turn eine Aufschluesselung geliefert, wird es GANZ
-              // weggelassen (kein leeres Objekt) -- Leser muessen ohnehin mit Alt-Eintraegen ohne
-              // `modelle` umgehen koennen, ein leeres Objekt waere nur ein dritter Fall mehr.
-              ...(Object.keys(summe.modelle).length ? { modelle: summe.modelle } : {}),
+              // Optionales Feld: gibt es weder eine Aufschluesselung noch eine Restgroesse (ein Lauf
+              // ganz ohne Verbrauch), wird es GANZ weggelassen (kein leeres Objekt) -- Leser muessen
+              // ohnehin mit Alt-Eintraegen ohne `modelle` umgehen koennen.
+              ...(Object.keys(modelle).length ? { modelle } : {}),
             }),
           )
           .catch(() => {})
@@ -237,9 +258,53 @@ export class Engine extends EventEmitter {
    */
   async starte(run, prompt, torPruefer) {
     if (this.aktiv) throw new Error('Es laeuft bereits ein Lauf.')
-    this.torPruefer.set(run.id, torPruefer || weiterPruefer())
+    // Ohne mitgegebenen Pruefer wird er aus dem Lauf REKONSTRUIERT — dieselbe Quelle wie in
+    // _sichereTorPruefer(). Nicht etwa ein "immer weiter"-Pruefer: der liesse einen Lauf durch jedes
+    // menschliche Tor hindurchlaufen und wuerde Grundgesetz 4 aushebeln. Fuer Laufarten ohne Tor
+    // (vorgaben, preview, build-final) liefert torPrueferFuer ohnehin genau das.
+    this.torPruefer.set(run.id, torPruefer || torPrueferFuer(run))
+    // Vergleichsstand des Quellen-Registers, gelesen BEVOR der erste Prompt hinausgeht (Befund T-2).
+    // Bewusst synchron: ein await zwischen der aktiv-Pruefung oben und dem Turn-Start unten oeffnete
+    // ein Fenster, durch das ein zweiter Start schluepfen koennte.
+    this.registerSchnappschuesse.set(run.id, liesRegisterSchnappschussSync())
     this._laufeTurn(run, prompt)
     return run
+  }
+
+  /**
+   * Nach einem Lauf: Hat das Register still einen Eintrag verloren? (Befund T-2)
+   *
+   * Aufgerufen wird das an genau EINER Stelle — nach dem sauberen Ende eines Laufs, wenn der
+   * Tor-Pruefer nichts mehr offen sieht und der Zustand bereits als FERTIG persistiert ist. NICHT
+   * nach einem Turn (eine runId ueberspannt Tor-Pausen, Chat-Nachrichten und automatische
+   * Fortsetzungen — dazwischen ist die Datei berechtigterweise unfertig) und NICHT nach einem
+   * Abbruch oder Fehler: dort haette ein mittendrin gestoppter Agent einen halben Schreibvorgang
+   * hinterlassen koennen, und eine Meldung darueber waere geraten statt belegt.
+   *
+   * Die Meldung ist eine Meldung, kein Gate: Der Lauf bleibt FERTIG, es wird nichts blockiert und
+   * vor allem nichts wiederhergestellt. Ein Fehler in der Pruefung selbst bleibt folgenlos — eine
+   * Kontrolle, die gute Laeufe kaputtmacht, wird abgeschaltet statt repariert.
+   */
+  async _pruefeRegisterDrift(runId) {
+    const vorher = this.registerSchnappschuesse.get(runId)
+    if (!vorher) return
+    try {
+      const befunde = await pruefeRegisterDrift(vorher)
+      const text = beschreibeBefunde(befunde)
+      if (!text) return
+      this.emit('ereignis', runId, {
+        // `text` ist die Art, die die Oberflaeche heute schon mehrzeilig darstellen kann; das
+        // Merkmal `pruefung` hebt die Meldung fuer eine spaetere, deutlichere Darstellung heraus,
+        // ohne dass sie bis dahin unsichtbar waere.
+        art: 'text',
+        pruefung: 'register',
+        schwere: befunde.some((b) => b.schwere === 'ernst') ? 'ernst' : 'hinweis',
+        befunde,
+        text,
+      })
+    } catch {
+      // bewusst still: die Pruefung darf einen erfolgreichen Lauf nie nachtraeglich beschaedigen
+    }
   }
 
   /** Stellt sicher, dass fuer den Lauf ein Tor-Pruefer im Speicher liegt (Rekonstruktion nach Neustart). */
@@ -464,6 +529,10 @@ export class Engine extends EventEmitter {
         const zustand = letzterFehler ? runs.ZUSTAND.FEHLER : runs.ZUSTAND.FERTIG
         const msg = letzterFehler ? 'Der letzte Schritt endete mit einem Fehler.' : null
         await runs.beenden(run.id, zustand, msg, msg)
+        // Der einzige Punkt im ganzen Motor, an dem ein Lauf nachweislich sauber zu Ende ist: kein
+        // Tor offen, nichts unfertig, Zustand FERTIG persistiert. Nur hier darf die Integritaets-
+        // pruefung des Registers laufen (Befund T-2).
+        if (!letzterFehler) await this._pruefeRegisterDrift(run.id)
         this.emit('ereignis', run.id, { art: 'lauf_ende', zustand })
       }
     } catch (e) {
@@ -495,6 +564,46 @@ export class Engine extends EventEmitter {
  * wachsen, neue kommen hinzu — ein Lauf kann durchaus mehrere Modelle sehen (Subagenten, ein
  * spaeter geaenderter GUI_MODEL-Standard bei fortgesetztem Lauf).
  */
+/**
+ * Die Modell-Aufschluesselung eines Laufs, ergaenzt um die Restgroesse (Befund T-1).
+ *
+ * Beobachtet wurde: "Insgesamt 14583k Token", darunter Modellzeilen ueber zusammen 4186k. Die
+ * Differenz stammte aus Laeufen, die VOR der SDK-result-Message abstuerzten: Ihre usage-Ereignisse
+ * waren laengst gezaehlt, eine Aufschluesselung lieferte das SDK aber nie. Diese Tokens fielen
+ * damit aus jeder Detailansicht heraus — ausgerechnet die teuren Fehllaeufe wurden unsichtbar, und
+ * die Kopfzeile widersprach der Aufschluesselung darunter.
+ *
+ * Die Restgroesse ist keine Schaetzung, sondern eine Subtraktion zweier gemessener Zahlen; sie wird
+ * ausdruecklich NICHT auf die bekannten Modelle verteilt (welches Modell sie verbrannt hat, ist
+ * schlicht nicht bekannt). Fehlt nichts, entsteht auch keine Zeile — ein gesunder Lauf soll keinen
+ * raetselhaften Restposten zeigen.
+ */
+function mitRestgroesse(summe) {
+  const modelle = {}
+  let input = 0
+  let output = 0
+  let kosten = 0
+  for (const [modell, n] of Object.entries(summe.modelle || {})) {
+    modelle[modell] = { ...n }
+    input += n.inputTokens || 0
+    output += n.outputTokens || 0
+    kosten += n.kostenUsd || 0
+  }
+  const restInput = summe.input - input
+  const restOutput = summe.output - output
+  const restKosten = summe.kostenUsd - kosten
+  // Der Kosten-Schwellwert liegt bei einem halben Cent: die Kosten-Seite stimmte schon vorher, und
+  // Gleitkomma-Reste von Bruchteilen eines Cents als eigene Zeile auszuweisen waere Rauschen.
+  if (restInput > 0 || restOutput > 0 || restKosten >= 0.005) {
+    modelle[OHNE_ZUORDNUNG] = {
+      inputTokens: Math.max(0, restInput),
+      outputTokens: Math.max(0, restOutput),
+      kostenUsd: Math.max(0, restKosten),
+    }
+  }
+  return modelle
+}
+
 function addiereModelle(ziel, zusatz) {
   for (const [modell, n] of Object.entries(zusatz)) {
     const bisher = ziel[modell] || (ziel[modell] = { inputTokens: 0, outputTokens: 0, kostenUsd: 0 })

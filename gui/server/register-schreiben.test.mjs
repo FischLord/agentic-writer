@@ -23,6 +23,11 @@ const {
   pruefeQuellenAenderung,
   findeSchluesselReferenzen,
   korrigiereQuelle,
+  registerSchnappschuss,
+  liesRegisterSchnappschussSync,
+  vergleicheRegister,
+  pruefeRegisterDrift,
+  beschreibeBefunde,
 } = await import('./register-schreiben.mjs')
 
 const P = {
@@ -477,4 +482,166 @@ test('korrigiereQuelle: Registerkopf ohne geprueft_von wird ergaenzt statt den W
   assert.ok(header.includes('geprueft_von'), 'die fehlende Spalte wird angehaengt')
   assert.equal(rows[0].geprueft_von, 'mensch')
   assert.equal(rows[0].notiz, 'geprueft')
+})
+
+// ---------------------------------------------------------------- Integritaet (Drift-Erkennung)
+//
+// Befund T-2: Nicht dieser serverseitige Schreibweg verliert Zeilen, sondern der AGENTEN-Weg
+// (/scan-quellen Schritt 4, Statuswechsel aus /pruefe-quellen) — dort schreibt ein LLM die Datei
+// roh per Write/Edit, ohne serialisiereCsv(). Diese Tests halten fest, dass ein solcher Verlust
+// erkannt und benannt wird, statt still zu bleiben.
+
+/** Ein roher Agenten-Write: der Agent tippt die Datei neu und laesst eine Zeile weg. */
+function ohneZeile(csv, key) {
+  return csv
+    .split('\n')
+    .filter((z) => !z.startsWith(key + ','))
+    .join('\n')
+}
+
+test('vergleicheRegister: verlorene Zeile wird als ernster Befund gemeldet und benannt', () => {
+  const vorher = registerSchnappschuss(REGISTER)
+  const nachher = registerSchnappschuss(ohneZeile(REGISTER, 'mueller2021'))
+
+  const befunde = vergleicheRegister(vorher, nachher)
+  const verlust = befunde.find((b) => b.art === 'zeile_verschwunden')
+  assert.ok(verlust, 'der Verlust muss erkannt werden — genau das blieb im echten Lauf still')
+  assert.equal(verlust.schwere, 'ernst')
+  assert.equal(verlust.key, 'mueller2021')
+  // Der Vorher-Stand stammt aus dem selbst gelesenen Schnappschuss, nicht aus einer Rekonstruktion:
+  // er wird ZITIERT, damit der Mensch entscheiden kann — nichts wird zurueckgeschrieben.
+  assert.match(verlust.csvVorher, /^mueller2021,Müller,2021/)
+  assert.equal(verlust.zeileVorher.status, 'GESCANNT')
+})
+
+test('vergleicheRegister: unterminiertes Anfuehrungszeichen im kommareichen Notizfeld verschluckt die Folgezeile', () => {
+  // Der realistische Verlust-Mechanismus eines rohen LLM-Edits: die Notiz braucht wegen der Kommas
+  // Anfuehrungszeichen, das schliessende fehlt — der CSV-Leser zieht die NAECHSTE Registerzeile mit
+  // ins Notizfeld. Die Datei bleibt syntaktisch lesbar, eine Quelle ist trotzdem weg.
+  const vorher = registerSchnappschuss(REGISTER)
+  const mueller =
+    'mueller2021,Müller,2021,,Motivation im Unterricht,artikel,mueller.pdf,mittel,GESCANNT,,\n'
+  const frei =
+    'frei2019,Frei,2019,,Völlig unreferenziert,artikel,frei.pdf,niedrig,GEPRUEFT,quellenpruefer,\n'
+  const kaputt = REGISTER.replace(
+    mueller,
+    mueller.trimEnd() + '"verworfen, weil nicht peer-reviewed, vgl. Landkarte\n',
+  )
+  assert.ok(kaputt.includes(frei), 'Vorbedingung: die Folgezeile steht noch in der Datei')
+  const nachher = registerSchnappschuss(kaputt)
+  assert.equal(nachher.anzahl, 2, 'Vorbedingung: der Leser sieht nur noch zwei Zeilen')
+
+  const befunde = vergleicheRegister(vorher, nachher)
+  assert.ok(
+    befunde.some((b) => b.art === 'zeile_verschwunden' && b.key === 'frei2019'),
+    'die verschluckte Quelle muss namentlich gemeldet werden',
+  )
+  assert.ok(
+    befunde.some((b) => b.art === 'feld_mit_umbruch'),
+    'das verschmolzene Feld ist das verraeterische Merkmal und gehoert in die Meldung',
+  )
+})
+
+test('vergleicheRegister: reines Hinzufuegen von Quellen meldet NICHTS (Normalfall eines Scans)', () => {
+  // Der haeufigste Lauf ueberhaupt (/scan-quellen) haengt Zeilen an. Meldete das etwas, waere die
+  // Pruefung binnen eines Tages abgeschaltet statt repariert.
+  const vorher = registerSchnappschuss(REGISTER)
+  const nachher = registerSchnappschuss(
+    REGISTER + 'janker2014,Janker,2014,,Neue Quelle,artikel,janker.pdf,hoch,NEU,,\n',
+  )
+  assert.deepEqual(vergleicheRegister(vorher, nachher), [])
+})
+
+test('vergleicheRegister: Statuswechsel und neue Notizen mit Kommas melden NICHTS', () => {
+  const vorher = registerSchnappschuss(REGISTER)
+  const nachher = registerSchnappschuss(
+    REGISTER.replace(
+      'mueller2021,Müller,2021,,Motivation im Unterricht,artikel,mueller.pdf,mittel,GESCANNT,,',
+      'mueller2021,Müller,2021,,Motivation im Unterricht,artikel,mueller.pdf,mittel,CITABLE,' +
+        'quellenpruefer,"peer-reviewed, einschlaegig, deckt K2 und K3"',
+    ),
+  )
+  assert.deepEqual(vergleicheRegister(vorher, nachher), [])
+})
+
+test('vergleicheRegister: unerklaerte Zeilenzahl (Verlust ohne Schluessel) faellt auf', () => {
+  const vorher = registerSchnappschuss(REGISTER + ',,,,Zeile ohne Schluessel,,,,NEU,,\n')
+  const nachher = registerSchnappschuss(REGISTER)
+  const befund = vergleicheRegister(vorher, nachher).find((b) => b.art === 'zeilen_fehlen')
+  assert.ok(befund, 'auch eine Zeile ohne Schluessel darf nicht still verschwinden')
+  assert.equal(befund.anzahl, 1)
+})
+
+test('vergleicheRegister: doppelter Schluessel wird gemeldet', () => {
+  const vorher = registerSchnappschuss(REGISTER)
+  const nachher = registerSchnappschuss(
+    REGISTER + 'dweck2017,Dweck,2017,,Versehentlich zweimal,monografie,dweck.pdf,hoch,NEU,,\n',
+  )
+  const befund = vergleicheRegister(vorher, nachher).find((b) => b.art === 'doppelter_schluessel')
+  assert.ok(befund)
+  assert.equal(befund.key, 'dweck2017')
+})
+
+test('vergleicheRegister: weggefallene Spalte im Kopf wird gemeldet', () => {
+  const vorher = registerSchnappschuss(REGISTER)
+  const nachher = registerSchnappschuss(KOPF.replace(',geprueft_von', '') + '\n')
+  const befund = vergleicheRegister(vorher, nachher).find((b) => b.art === 'spalte_fehlt')
+  assert.ok(befund, 'eine verschwundene Spalte verschiebt still die Bedeutung aller Werte')
+  assert.match(befund.text, /geprueft_von/)
+})
+
+test('vergleicheRegister: ohne Vorher-Schnappschuss wird nichts behauptet', () => {
+  // Kein selbst gelesener Vorher-Stand -> keine Aussage. Raten waere hier dasselbe wie Erfinden.
+  assert.deepEqual(vergleicheRegister(null, registerSchnappschuss(REGISTER)), [])
+})
+
+test('beschreibeBefunde: Klartext, der den Vorher-Stand zitiert und ausdruecklich nichts repariert', () => {
+  const vorher = registerSchnappschuss(REGISTER)
+  const nachher = registerSchnappschuss(ohneZeile(REGISTER, 'mueller2021'))
+  const text = beschreibeBefunde(vergleicheRegister(vorher, nachher))
+  assert.match(text, /mueller2021/)
+  assert.match(text, /Stand vor dem Lauf/)
+  assert.match(text, /nichts wurde automatisch/i)
+  assert.equal(beschreibeBefunde([]), null)
+})
+
+test('pruefeRegisterDrift: liest die echte Datei und meldet den Verlust nach dem Lauf', async () => {
+  const vorher = liesRegisterSchnappschussSync()
+  assert.equal(vorher.anzahl, 3, 'Vorbedingung: drei Quellen vor dem Lauf')
+  // Der Lauf schreibt roh (so wie ein Agent) und verliert dabei eine Zeile.
+  fs.writeFileSync(P.register, ohneZeile(REGISTER, 'dweck2017'), 'utf8')
+
+  const befunde = await pruefeRegisterDrift(vorher)
+  assert.equal(befunde.filter((b) => b.art === 'zeile_verschwunden').length, 1)
+  assert.equal(befunde[0].key, 'dweck2017')
+  // Harte Grenze: die Pruefung meldet, sie schreibt nicht.
+  assert.equal(liesRegister().rows.length, 2, 'die Datei bleibt unangetastet')
+})
+
+test('pruefeRegisterDrift: verschwundene Registerdatei ist ein ernster Befund, kein stiller Nulltreffer', async () => {
+  const vorher = liesRegisterSchnappschussSync()
+  fs.rmSync(P.register)
+  const befunde = await pruefeRegisterDrift(vorher)
+  assert.equal(befunde.length, 1)
+  assert.equal(befunde[0].art, 'register_fehlt')
+  assert.equal(befunde[0].schwere, 'ernst')
+})
+
+test('pruefeRegisterDrift: laeuft in derselben Schreibkette wie korrigiereQuelle', async () => {
+  // Sonst koennte die Pruefung mitten in eine menschliche Korrektur hineinlesen und einen
+  // Zwischenstand als Drift melden. Die Reihenfolge muss die der Aufrufe sein.
+  const vorher = liesRegisterSchnappschussSync()
+  const reihenfolge = []
+  const korrektur = korrigiereQuelle({
+    key: 'mueller2021',
+    aenderungen: { status: 'VERWORFEN' },
+    grund: 'nicht peer-reviewed',
+  }).then(() => reihenfolge.push('korrektur'))
+  const pruefung = pruefeRegisterDrift(vorher).then((b) => {
+    reihenfolge.push('pruefung')
+    return b
+  })
+  const [, befunde] = await Promise.all([korrektur, pruefung])
+  assert.deepEqual(reihenfolge, ['korrektur', 'pruefung'])
+  assert.deepEqual(befunde, [], 'eine regulaere Korrektur ist keine Drift')
 })
