@@ -310,6 +310,43 @@ async function api(req, res, url) {
     return upload(req, res, url)
   }
 
+  /**
+   * Datei-Uebersicht je Upload-Art (Befund E-1): der Mensch soll sehen, WELCHE Dateien WO liegen,
+   * ohne dafuer das Dateisystem selbst durchsuchen zu muessen. Rein lesend, kein Riegel noetig.
+   */
+  if (req.method === 'GET' && p === '/api/uploads') {
+    const kind = url.searchParams.get('kind') || ''
+    const dateien = await listeUploads(kind)
+    if (dateien === null) return sendJson(res, 400, { fehler: `unbekannter Upload-Typ: ${kind}` })
+    return sendJson(res, 200, { ok: true, kind, dateien })
+  }
+
+  /**
+   * Gegenstueck zum Upload (Befund E-1): eine zuvor hochgeladene Datei wieder entfernen.
+   */
+  if (req.method === 'POST' && p === '/api/upload-loeschen') {
+    // Derselbe Riegel wie bei /api/quelle-korrigieren: Waehrend ein Lauf arbeitet oder an einem Tor
+    // wartet, koennte ein Agent genau diese Datei gerade lesen (z.B. quellen-scanner ein PDF aus
+    // sources/, oder ein Kapitel-Lauf eine Stilreferenz). Ein Loeschen mitten drin bricht den Lauf
+    // mit einer verwirrenden Fehlermeldung ab, statt sauber um Geduld zu bitten.
+    const wartend = await runs.aktiverRun()
+    if (engine.istBeschaeftigt() || wartend) {
+      const hinweis = wartend && wartend.zustand === 'WARTET_AUF_TOR'
+        ? `„${wartend.titel}" wartet gerade auf deine Entscheidung. Bitte erst dort freigeben oder ablehnen — danach laesst sich wieder loeschen.`
+        : 'Es laeuft gerade ein anderer Vorgang. Bitte warte, bis er fertig ist oder ein Tor erreicht.'
+      return sendJson(res, 409, { fehler: hinweis })
+    }
+    const { kind, name } = await leseBody(req)
+    const ergebnis = await loescheUpload({ kind, name })
+    if (ergebnis.code === 200) {
+      // Die Datei-Uebersicht und alles, was von der Quellenlage abhaengt, haengt in jedem offenen
+      // Browser am Zustand -- ohne diesen Anstoss zeigte ein zweiter Tab weiter die geloeschte
+      // Datei als vorhanden.
+      broadcast({ kanal: 'zustand', ...(await zustandKompakt()) })
+    }
+    return sendJson(res, ergebnis.code, ergebnis.body)
+  }
+
   if (req.method === 'POST' && p === '/api/aktion') {
     const body = await leseBody(req)
     return aktion(res, body)
@@ -516,6 +553,154 @@ function upload(req, res, url) {
   })
   bb.on('error', (e) => antworte(500, { fehler: String(e?.message || e) }))
   req.pipe(bb)
+}
+
+/**
+ * Liefert die aktuell abgelegten Dateien EINER Upload-Art (Name + Groesse) -- Grundlage der
+ * Datei-Uebersicht (Befund E-1: der Upload warf seine Erfolgsantwort bislang weg, der Mensch sah nie,
+ * WELCHE Dateien WO liegen). `null`, wenn `kind` unbekannt ist.
+ *
+ * "leitfaden" zeigt auf die Projektwurzel, in der auch die Kern-Steuerdateien (status.md, vorgaben.md,
+ * decisions.md, stilprofil.md) und etliche Unterordner (chapters/, research/, sources/, ...) liegen.
+ * Diese Liste zeigt darum bewusst NUR Dateien DIREKT in diesem Ordner (keine Rekursion -- Unterordner
+ * gehoeren anderen Upload-Arten oder dem Schreibsystem selbst) und schliesst reservierte
+ * Kern-Steuerdateien ueber denselben Zaun aus, den auch der Upload selbst nutzt (istReserviertesZiel)
+ * -- sonst boete die Liste an, eine Kern-Steuerdatei zu "loeschen", obwohl sie nie ein Upload war.
+ */
+async function listeUploads(kind) {
+  const conf = UPLOAD_KINDS[kind]
+  if (!conf) return null
+
+  if (conf.fixedName) {
+    // csl/referenz: hoechstens EINE feste Datei je Art.
+    const ziel = path.join(conf.dir, conf.fixedName)
+    try {
+      const s = await fsp.stat(ziel)
+      return s.isFile() ? [{ name: conf.fixedName, groesse: s.size }] : []
+    } catch {
+      return []
+    }
+  }
+
+  let eintraege
+  try {
+    eintraege = await fsp.readdir(conf.dir, { withFileTypes: true })
+  } catch {
+    return [] // Ordner existiert noch nicht -- schlicht noch keine Uploads, kein Fehler.
+  }
+  const out = []
+  for (const e of eintraege) {
+    if (!e.isFile()) continue // keine Unterordner (bei "leitfaden" u.a. chapters/, research/, ...)
+    if (e.name.startsWith('.')) continue
+    if (!conf.ext.includes(path.extname(e.name).toLowerCase())) continue
+    const zielAbs = path.resolve(path.join(conf.dir, e.name))
+    if (istReserviertesZiel(zielAbs)) continue // Kern-Steuerdatei nie als Upload zeigen
+    const s = await fsp.stat(zielAbs).catch(() => null)
+    if (!s) continue
+    out.push({ name: e.name, groesse: s.size })
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name, 'de'))
+  return out
+}
+
+/**
+ * Loescht eine zuvor hochgeladene Datei einer Upload-Art wieder. Reine Entscheidungsfunktion (kein
+ * Response-Objekt): liefert `{ code, body }`, die aufrufende Route reicht das unveraendert durch.
+ *
+ * Traegt dieselben Zaeune wie der Upload selbst (istUnterhalb/istReserviertesZiel) und zusaetzlich
+ * eine eigene, strengere Regel: `name` wird NIE als Pfad-Fragment interpretiert. Ein echter,
+ * hochgeladener Dateiname traegt nie einen Verzeichnistrenner (busboy speichert oben immer unter
+ * path.basename()) -- ein Name mit "/" oder "\" (auch erst nach Prozent-Dekodierung sichtbar, wie bei
+ * "..%2f") ist darum niemals ein legitimer Loeschwunsch, sondern immer ein Ausbruchsversuch. Ohne
+ * dieses striktere "kein Trenner erlaubt" koennte z.B. "sources/wichtige-quelle.pdf" ueber die
+ * "leitfaden"-Art (deren Ziel die Projektwurzel ist, also sources/ mit einschliesst) eine Quelle
+ * loeschen, OHNE durch die CITABLE-Sperre unten zu laufen -- die pruefte nur beim `kind: "quelle"`.
+ */
+async function loescheUpload({ kind, name }) {
+  const conf = UPLOAD_KINDS[kind]
+  if (!conf) return { code: 400, body: { fehler: `unbekannter Upload-Typ: ${kind}` } }
+
+  if (typeof name !== 'string' || !name.trim()) {
+    return { code: 400, body: { fehler: 'Es wurde kein Dateiname angegeben.' } }
+  }
+  const roh = name.trim()
+
+  let dekodiert
+  try {
+    dekodiert = decodeURIComponent(roh)
+  } catch {
+    dekodiert = roh // fehlerhaftes Prozent-Encoding -> als literalen Text weiterbehandeln
+  }
+
+  if (
+    path.isAbsolute(roh) ||
+    path.isAbsolute(dekodiert) ||
+    /[\\/]/.test(roh) ||
+    /[\\/]/.test(dekodiert) ||
+    dekodiert === '.' ||
+    dekodiert === '..'
+  ) {
+    return { code: 403, body: { fehler: 'Ungueltiges Ziel.' } }
+  }
+
+  if (conf.fixedName && dekodiert !== conf.fixedName) {
+    return {
+      code: 400,
+      body: { fehler: `Fuer "${conf.label}" gibt es nur die Datei "${conf.fixedName}" zum Loeschen.` },
+    }
+  }
+  const zielName = conf.fixedName || dekodiert
+  const zielAbs = path.resolve(path.join(conf.dir, zielName))
+  // Zaun: Ziel muss unter dem Repo liegen -- wie beim Upload (Vergleich mit Separator, s. istUnterhalb).
+  if (!istUnterhalb(zielAbs, path.resolve(REPO))) {
+    return { code: 403, body: { fehler: 'Ungueltiges Ziel.' } }
+  }
+  if (istReserviertesZiel(zielAbs)) {
+    return {
+      code: 403,
+      body: { fehler: `Der Dateiname "${zielName}" ist reserviert und kann nicht geloescht werden.` },
+    }
+  }
+  if (!conf.ext.includes(path.extname(zielName).toLowerCase())) {
+    return {
+      code: 400,
+      body: { fehler: `Diese Datei-Endung ist fuer "${conf.label}" nicht vorgesehen.` },
+    }
+  }
+
+  let stat
+  try {
+    stat = await fsp.stat(zielAbs)
+  } catch {
+    stat = null
+  }
+  if (!stat || !stat.isFile()) {
+    return { code: 404, body: { fehler: 'Diese Datei existiert nicht (mehr).' } }
+  }
+
+  // Zitations-Gesetz: eine Quelle, die im Register als zitierfaehig steht, darf nicht verschwinden,
+  // solange sie zitierfaehig ist -- sonst haengen Belege ploetzlich an einer nicht mehr vorhandenen
+  // Datei. Nur lesend geprueft (P.readQuellen()); das Register selbst wird hier nie geschrieben.
+  if (kind === 'quelle') {
+    const { register } = await P.readQuellen()
+    const citable = register.find((r) => r.datei === zielName && r.status === 'CITABLE')
+    if (citable) {
+      return {
+        code: 409,
+        body: {
+          fehler:
+            `Diese Datei ist im Quellen-Register als zitierfaehig (CITABLE) eingetragen ` +
+            `(Schluessel "${citable.key || zielName}"). Sie darf nach dem Zitations-Gesetz nicht ` +
+            `geloescht werden, solange sie zitierfaehig ist -- sonst haengen Belege an einer Datei, ` +
+            `die es nicht mehr gibt. Setze den Status im Quellen-Register erst zurueck, falls du ` +
+            `diese Quelle wirklich entfernen willst.`,
+        },
+      }
+    }
+  }
+
+  await fsp.rm(zielAbs, { force: true })
+  return { code: 200, body: { ok: true } }
 }
 
 // ---------------------------------------------------------------- Server-Bau

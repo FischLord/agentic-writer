@@ -515,3 +515,224 @@ test('CSL-Automatik: laeuft nur fuer art:"vorgaben", nicht fuer andere Lauf-Arte
 
   assert.equal(fs.existsSync(stilPfad), false)
 })
+
+// ---------------------------------------------------------------- Datei-Uebersicht + Loeschen (Befund E-1)
+//
+// Vorher (BEFUNDE-echter-lauf.md E-1): der Upload warf seine Erfolgsantwort weg -- der Mensch sah
+// nie, welche Dateien wo liegen, und konnte eine hochgeladene Datei nicht wieder entfernen. Jeder
+// Test hier war VOR der Implementierung von GET /api/uploads bzw. POST /api/upload-loeschen rot.
+
+test('Aufraeumen: keine dangling Laeufe aus der CSL-Automatik-Sektion blockieren die folgenden Routen', async () => {
+  // Die CSL-Automatik-Tests oben erzeugen Laeufe per runs.erstelleRun() und beenden sie nie (sie
+  // pruefen nur den Event-Listener, nicht den Lauf-Lebenszyklus) -- ohne dieses Aufraeumen wuerde
+  // JEDE mutierende Route hier faelschlich "409 beschaeftigt" melden, weil runs.aktiverRun() den
+  // dangling Lauf noch als LAEUFT sieht.
+  // Mehrere CSL-Automatik-Tests erzeugen je einen eigenen Lauf -- alle raeumen, nicht nur den ersten.
+  let aktiv
+  while ((aktiv = await runs.aktiverRun())) {
+    await runs.beenden(aktiv.id, 'FERTIG')
+  }
+  assert.equal(await runs.aktiverRun(), null)
+})
+
+test('GET /api/uploads mit unbekanntem kind -> 400', async () => {
+  const r = await fetch(`${basis}/api/uploads?kind=nichtvorhanden`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 400)
+})
+
+test('GET /api/uploads?kind=quelle listet vorhandene PDFs mit Name + Groesse', async () => {
+  const dir = path.join(repo, 'projekt', 'sources')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'testquelle-e1.pdf'), 'INHALT-1234')
+  const r = await fetch(`${basis}/api/uploads?kind=quelle`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.equal(j.ok, true)
+  assert.equal(j.kind, 'quelle')
+  const eintrag = j.dateien.find((d) => d.name === 'testquelle-e1.pdf')
+  assert.ok(eintrag, 'die abgelegte Datei muss in der Liste stehen')
+  assert.equal(eintrag.groesse, Buffer.byteLength('INHALT-1234'))
+})
+
+test('GET /api/uploads?kind=leitfaden zeigt Kern-Steuerdateien NICHT (nur echte Uploads)', async () => {
+  const projekt = path.join(repo, 'projekt')
+  fs.writeFileSync(path.join(projekt, 'status.md'), '# status (fuer den Uebersichts-Test)')
+  fs.writeFileSync(path.join(projekt, 'eigener-leitfaden-e1.md'), '# Leitfaden')
+  const r = await fetch(`${basis}/api/uploads?kind=leitfaden`, { headers: { origin: eigenerOrigin } })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  const namen = j.dateien.map((d) => d.name)
+  assert.ok(namen.includes('eigener-leitfaden-e1.md'))
+  assert.ok(!namen.includes('status.md'), 'Kern-Steuerdatei darf nie als loeschbarer Upload erscheinen')
+  assert.ok(!namen.includes('vorgaben.md'), 'Kern-Steuerdatei darf nie als loeschbarer Upload erscheinen')
+})
+
+test('GET /api/uploads mit fremdem Host -> 403 (auch diese Leseroute ist gezaeunt)', async () => {
+  const r = await rohAnfrage({ pfad: '/api/uploads?kind=quelle', headers: { host: 'evil.example' } })
+  assert.equal(r.status, 403)
+})
+
+test('POST /api/upload-loeschen entfernt eine vorhandene Datei tatsaechlich', async () => {
+  const dir = path.join(repo, 'projekt', 'stilreferenzen')
+  fs.mkdirSync(dir, { recursive: true })
+  const ziel = path.join(dir, 'zum-loeschen-e1.txt')
+  fs.writeFileSync(ziel, 'weg damit')
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'stilreferenz', name: 'zum-loeschen-e1.txt' }),
+  })
+  assert.equal(r.status, 200)
+  const j = await r.json()
+  assert.equal(j.ok, true)
+  assert.equal(fs.existsSync(ziel), false)
+})
+
+test('POST /api/upload-loeschen mit unbekanntem kind -> 400', async () => {
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'nichtvorhanden', name: 'egal.pdf' }),
+  })
+  assert.equal(r.status, 400)
+})
+
+test('POST /api/upload-loeschen mit leerem Namen -> 400', async () => {
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'quelle', name: '' }),
+  })
+  assert.equal(r.status, 400)
+})
+
+test('POST /api/upload-loeschen mit nicht vorhandener Datei -> 404', async () => {
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'quelle', name: 'gibtsnicht-e1.pdf' }),
+  })
+  assert.equal(r.status, 404)
+})
+
+// --- Pfad-Ausbruch: 403, UND die Zieldatei bleibt nachweislich unangetastet ---
+
+test('POST /api/upload-loeschen: relativer Ausbruch (../../CLAUDE.md) -> 403, Datei unangetastet', async () => {
+  const ziel = path.join(repo, 'CLAUDE.md')
+  fs.writeFileSync(ziel, 'ECHTE CLAUDE.md -- nicht anfassen (1)')
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'leitfaden', name: '../../CLAUDE.md' }),
+  })
+  assert.equal(r.status, 403)
+  assert.equal(fs.readFileSync(ziel, 'utf8'), 'ECHTE CLAUDE.md -- nicht anfassen (1)')
+})
+
+test('POST /api/upload-loeschen: Ausbruch mit Backslashes (Windows) -> 403, Datei unangetastet', async () => {
+  const ziel = path.join(repo, 'CLAUDE.md')
+  fs.writeFileSync(ziel, 'ECHTE CLAUDE.md -- nicht anfassen (2)')
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'leitfaden', name: '..\\..\\CLAUDE.md' }),
+  })
+  assert.equal(r.status, 403)
+  assert.equal(fs.readFileSync(ziel, 'utf8'), 'ECHTE CLAUDE.md -- nicht anfassen (2)')
+})
+
+test('POST /api/upload-loeschen: absoluter Pfad -> 403, Datei ausserhalb bleibt unangetastet', async () => {
+  const ausserhalb = path.join(os.tmpdir(), 'gui-e1-ausserhalb-' + process.pid + '.txt')
+  fs.writeFileSync(ausserhalb, 'ausserhalb')
+  try {
+    const r = await fetch(`${basis}/api/upload-loeschen`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+      body: JSON.stringify({ kind: 'leitfaden', name: ausserhalb }),
+    })
+    assert.equal(r.status, 403)
+    assert.equal(fs.existsSync(ausserhalb), true)
+  } finally {
+    fs.rmSync(ausserhalb, { force: true })
+  }
+})
+
+test('POST /api/upload-loeschen: URL-kodierter Ausbruch (..%2f..%2fCLAUDE.md) -> 403, Datei unangetastet', async () => {
+  const ziel = path.join(repo, 'CLAUDE.md')
+  fs.writeFileSync(ziel, 'ECHTE CLAUDE.md -- nicht anfassen (3)')
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'leitfaden', name: '..%2f..%2fCLAUDE.md' }),
+  })
+  assert.equal(r.status, 403)
+  assert.equal(fs.readFileSync(ziel, 'utf8'), 'ECHTE CLAUDE.md -- nicht anfassen (3)')
+})
+
+test('POST /api/upload-loeschen: reservierte Kern-Steuerdatei -> 403, Datei unangetastet', async () => {
+  const echt = path.join(repo, 'projekt', 'status.md')
+  fs.writeFileSync(echt, 'ECHTER STATUS -- nicht anfassen (e1-loeschen)')
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'leitfaden', name: 'status.md' }),
+  })
+  assert.equal(r.status, 403)
+  assert.equal(fs.readFileSync(echt, 'utf8'), 'ECHTER STATUS -- nicht anfassen (e1-loeschen)')
+})
+
+// --- CITABLE-Sperre: eine zitierfaehige Quelle darf nie geloescht werden ---
+
+test('POST /api/upload-loeschen: CITABLE-Quelle wird NICHT geloescht (409, lesbarer Hinweis)', async () => {
+  const sourcesDir = path.join(repo, 'projekt', 'sources')
+  fs.mkdirSync(sourcesDir, { recursive: true })
+  const pdfName = 'citable-e1.pdf'
+  fs.writeFileSync(path.join(sourcesDir, pdfName), 'PDF-INHALT')
+  const researchDir = path.join(repo, 'projekt', 'research')
+  fs.mkdirSync(researchDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(researchDir, 'quellen-register.csv'),
+    'key,autor,jahr,auflage,titel,typ,datei,relevanz,status,geprueft_von,notiz\n' +
+      `schmidt2020,Schmidt,2020,1,Titel,buch,${pdfName},hoch,CITABLE,quellenpruefer,ok\n`,
+    'utf8',
+  )
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+    body: JSON.stringify({ kind: 'quelle', name: pdfName }),
+  })
+  assert.equal(r.status, 409)
+  const j = await r.json()
+  assert.match(j.fehler, /CITABLE|zitierf/i)
+  assert.equal(fs.existsSync(path.join(sourcesDir, pdfName)), true)
+})
+
+// --- Waehrend eines laufenden/wartenden Vorgangs blockiert (409) ---
+
+test('POST /api/upload-loeschen: waehrend ein Lauf aktiv ist -> 409, Datei unangetastet', async () => {
+  const dir = path.join(repo, 'projekt', 'stilreferenzen')
+  fs.mkdirSync(dir, { recursive: true })
+  const ziel = path.join(dir, 'waehrend-lauf-e1.txt')
+  fs.writeFileSync(ziel, 'bleibt')
+  const run = await runs.erstelleRun({ art: 'kapitel', titel: 'x', kapitel: 1 }) // zustand LAEUFT
+  try {
+    const r = await fetch(`${basis}/api/upload-loeschen`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: eigenerOrigin },
+      body: JSON.stringify({ kind: 'stilreferenz', name: 'waehrend-lauf-e1.txt' }),
+    })
+    assert.equal(r.status, 409)
+    assert.equal(fs.existsSync(ziel), true)
+  } finally {
+    await runs.beenden(run.id, 'FERTIG')
+  }
+})
+
+test('POST /api/upload-loeschen mit fremdem Origin -> 403 (CSRF)', async () => {
+  const r = await fetch(`${basis}/api/upload-loeschen`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://evil.example' },
+    body: JSON.stringify({ kind: 'quelle', name: 'egal.pdf' }),
+  })
+  assert.equal(r.status, 403)
+})
