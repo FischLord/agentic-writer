@@ -15,11 +15,16 @@
 ## Argumentationsschritte → Claims → Belege
 
 Jeder Claim verweist auf eine `claim_id` im `claim-register.csv`. Belege stammen aus `CITABLE`-Quellen.
+Die Spalte `unterkapitel` ordnet den Claim seinem Unterabschnitt zu (z. B. `2.1`, leer = auf
+Kapitelebene). **Gliedere die Schritte in der Reihenfolge der Unterkapitel** — so kann der
+`schreibagent` das Kapitel später unterkapitelweise schreiben (`/kapitel NN 2.1`), ohne dass sich der
+Claim-Namespace (`KNN-Cxx`, einer pro Kapitel) oder die Zahl der Tore ändert.
 
-| Schritt | Claim (eine Aussage) | claim_id | belegende Quelle(n) (`key`) | Beleglage |
-|---------|----------------------|----------|-----------------------------|-----------|
-| 1       | `TBD`                | `TBD`    | `TBD`                       | `TBD`     |
-| 2       | `TBD`                | `TBD`    | `TBD`                       | `TBD`     |
+| Schritt | unterkapitel | Claim (eine Aussage) | claim_id | belegende Quelle(n) (`key`) | Beleglage |
+|---------|--------------|----------------------|----------|-----------------------------|-----------|
+| 1       | `2.1`        | `TBD`                | `TBD`    | `TBD`                       | `TBD`     |
+| 2       | `2.1`        | `TBD`                | `TBD`    | `TBD`                       | `TBD`     |
+| 3       | `2.2`        | `TBD`                | `TBD`    | `TBD`                       | `TBD`     |
 
 ## Offene Belege / benötigte Exzerpte (→ Durchgang 2)
 

@@ -12,7 +12,9 @@ ohne die Beleg-Integrität zu verlieren. Den Haupttext schreibt **nur** der `sch
 Claim-Anker `<!-- claim: KNN-Cxx -->` sind dabei dein Kompass: Sie sagen, welcher Beleg an welcher
 Stelle hängt.
 
-Ziel: `$ARGUMENTS` (Kapitel + gewünschte Änderung; fehlt etwas, erfragen).
+Ziel: `$ARGUMENTS` (Kapitel + gewünschte Änderung; fehlt etwas, erfragen). Der Wunsch darf ein
+**Unterkapitel** benennen („Unterkapitel 2.1: …"); die Claim-Anker grenzen die betroffene Stelle
+ohnehin punktgenau ab — ein eigenes Unterkapitel-Tor gibt es nicht, TOR 4 bleibt auf Kapitelebene.
 
 ## Ablauf
 

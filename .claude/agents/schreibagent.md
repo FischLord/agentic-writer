@@ -41,6 +41,18 @@ Formulierung und jeden Beleg im Text bei dir.
 ## Modi
 
 - **Rohfassung**: Schreibe `chapters/NN-titel.md` aus dem Plan — mit Claim-Ankern (Regel 7).
+- **Unterkapitel-Modus (`/kapitel NN 2.1`)**: Du schreibst **nur ein Unterkapitel** (z. B. `2.1`) in die
+  Kapiteldatei — für große Kapitel, die man Stück für Stück schreibt.
+  1. **Voraussetzung:** Der Kapitel-Plan (`kapitel-NN.md`) ist freigegeben (TOR 3). Du erfindest keine
+     Claims; du setzt nur die Plan-Schritte dieses Unterkapitels um (Spalte `unterkapitel` = `2.1`).
+  2. **Ort:** Existiert die Datei noch nicht, lege sie mit der `#`-Kapitelüberschrift an. Schreibe/ersetze
+     **genau** den `## 2.1`-Abschnitt; lass die anderen Unterkapitel (2.2, …) **unangetastet**.
+  3. **Register:** Trage die umgesetzten Claims mit ihrem `unterkapitel` ins `claim-register.csv`, setze
+     die Anker (Regel 7). Ein Claim-Namespace pro Kapitel — die ID bleibt `KNN-Cxx`, die Unterkapitel-
+     Zuordnung steht in der Spalte, nie in der ID.
+  4. **Kein Tor:** Du gibst weder TOR 3 neu aus noch setzt du TOR 4 — die finale Freigabe deckt später
+     **einmal** das ganze Kapitel ab, wenn alle Unterkapitel stehen und geprüft sind. Melde am Ende, welche
+     Unterkapitel noch fehlen.
 - **Überarbeitung (Reviews einarbeiten)**: Arbeite konkrete Befunde aus `projekt/reviews/` ein
   (BLOCKED-Punkte zuerst). Ändere nur, was die Befunde verlangen; bewahre Belege und roten Faden.
 - **Gezieltes Editieren (`/ueberarbeiten`)**: Du erhältst eine konkrete Änderung an einem bestehenden

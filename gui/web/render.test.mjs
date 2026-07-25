@@ -2155,6 +2155,84 @@ test('Unterkapitel: Einklappen eines Kapitels laesst die Liste eines anderen una
   toggles[0].click() // aufraeumen (Set wieder leeren)
 })
 
+// --- G-1: unterkapitelweise schreiben/ueberarbeiten (Mittelweg C) ---
+
+function projektMitUnterkapiteln(unterkapitel) {
+  const p = leererProjekt()
+  p.gliederung = { vorhanden: true, kapitel: [{ nummer: 2, titel: 'Grundlagen' }], raw: '' }
+  p.kapitelDateien = [{
+    datei: '02-grundlagen.md', pfad: 'projekt/chapters/02-grundlagen.md', nummer: 2, titel: 'Grundlagen',
+    woerter: 500, anker: [], zitate: [], unterkapitel,
+  }]
+  return p
+}
+
+test('G-1: leeres Unterkapitel (○) mit Nummer bekommt einen "Schreiben"-Knopf, der /kapitel NN 2.2 anstoesst', async () => {
+  const urspruenglichesFetch = global.fetch
+  let body = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/aktion')) body = JSON.parse(opt.body)
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = projektMitUnterkapiteln([
+      { nummer: '2.1', titel: 'Voll', ebene: 2, woerter: 200, hatText: true },
+      { nummer: '2.2', titel: 'Leer', ebene: 2, woerter: 0, hatText: false },
+    ])
+    speise({ projekt: p, runs: [] })
+    const zeilen = [...dom.querySelectorAll('.unterkapitel-zeile')]
+    const schreiben = zeilen[1].querySelector('.unter-knopf')
+    assert.ok(schreiben, 'leeres Unterkapitel hat einen Aktions-Knopf')
+    assert.equal(schreiben.textContent, 'Schreiben')
+    schreiben.click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(body, { was: 'kapitel', nummer: 2, unterkapitel: '2.2' })
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('G-1: gefuelltes Unterkapitel (✓) bekommt "Überarbeiten"; das Absenden stellt "Unterkapitel 2.1:" voran', async () => {
+  const urspruenglichesFetch = global.fetch
+  let body = null
+  global.fetch = async (pfad, opt) => {
+    if (String(pfad).includes('/api/aktion')) body = JSON.parse(opt.body)
+    return { ok: true, json: async () => ({}) }
+  }
+  try {
+    const p = projektMitUnterkapiteln([{ nummer: '2.1', titel: 'Voll', ebene: 2, woerter: 200, hatText: true }])
+    speise({ projekt: p, runs: [] })
+    const knopf = dom.querySelector('.unterkapitel-zeile .unter-knopf')
+    assert.equal(knopf.textContent, 'Überarbeiten')
+    knopf.click()
+    // Overlay ist offen und auf das Unterkapitel bezogen.
+    assert.equal(dom.getElementById('ueberarbeiten-overlay').hidden, false)
+    assert.match(dom.getElementById('ueberarbeiten-titel').textContent, /Unterkapitel 2\.1/)
+    dom.getElementById('ueberarbeiten-wunsch').value = 'Den ersten Absatz kürzen.'
+    dom.getElementById('ueberarbeiten-start').click()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(body.was, 'ueberarbeiten')
+    assert.equal(body.nummer, 2)
+    assert.equal(body.wunsch, 'Unterkapitel 2.1: Den ersten Absatz kürzen.')
+  } finally {
+    global.fetch = urspruenglichesFetch
+  }
+})
+
+test('G-1: laeuft bereits ein Lauf, erscheint KEIN Unterkapitel-Aktionsknopf', () => {
+  const p = projektMitUnterkapiteln([{ nummer: '2.1', titel: 'Voll', ebene: 2, woerter: 200, hatText: true }])
+  const runs = [{ id: 'run_aktiv', art: 'kapitel', titel: 'Kapitel 2', kapitel: 2, zustand: 'LAEUFT', tor: null }]
+  speise({ projekt: p, runs })
+  assert.equal(dom.querySelectorAll('.unterkapitel-zeile .unter-knopf').length, 0, 'kein Unterkapitel-Knopf bei aktivem Lauf')
+})
+
+test('G-1: Unterkapitel ohne Gliederungsnummer bekommt keinen Knopf (nicht verlustfrei an /kapitel uebergebbar)', () => {
+  const p = projektMitUnterkapiteln([{ nummer: null, titel: 'Ohne Nummer', ebene: 2, woerter: 0, hatText: false }])
+  speise({ projekt: p, runs: [] })
+  assert.equal(dom.querySelectorAll('.unterkapitel-zeile').length, 1, 'die Zeile wird gerendert')
+  assert.equal(dom.querySelectorAll('.unterkapitel-zeile .unter-knopf').length, 0, 'aber ohne Nummer kein Aktions-Knopf')
+})
+
 // ---------------------------------------------------------------- Quelle korrigieren
 
 function projektMitQuelle(zusatz = {}) {

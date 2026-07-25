@@ -4,6 +4,15 @@
 > Bachelorarbeit Grundschulpädagogik, systematisches Review zu kooperativem Lernen).
 > Zweck: Backlog. Fixen erfolgt NACH dem Durchlauf, nicht mittendrin. Neue Befunde unten anhängen.
 
+## Stand 2026-07-25 — G-1 entschieden und umgesetzt (Mittelweg C)
+
+Die Design-Frage **G-1** (Unterkapitel-Granularität) ist entschieden: **Mittelweg C** — Unterkapitel
+werden Schreib-/Tracking-Einheit, das Kapitel bleibt Freigabe-/Claim-Einheit (ein Namespace `KNN-Cxx`,
+ein TOR 3, ein TOR 4). Umgesetzt in der „Maschine" (CLAUDE.md §2, LEGENDE, claim-register-Spalte
+`unterkapitel`, `argumentation`, Plan-Vorlage, `schreibagent`-Unterkapitel-Modus, `/kapitel NN 2.1`,
+`/ueberarbeiten`) **und** im Cockpit (pro Unterkapitel „Schreiben"/„Überarbeiten"-Knopf). `cd gui &&
+npm test`: **437/437 grün** (8 neue Tests). Details unter G-1.
+
 ## Stand 2026-07-24 — Behebungsdurchgang auf `fix/befunde-echter-lauf`
 
 16 Katalog-Befunde behoben (plus ein neu gefundener), je mit Regressionstest (vorher rot, nachher
@@ -12,7 +21,7 @@ grün). `cd gui && npm test`:
 
 | behoben | offen (bewusst nicht angefasst) |
 |---|---|
-| E-1, E-2, E-4, F-1, F-2, F-3, D-1, D-2, Q-1, T-1, T-2, V-1, V-2, V-3, V-4, V-5 **+ N-1** (neu gefunden) | G-1, Q-2, Q-3, Q-4, R-1, V-6, F-4, F-7, E-3 |
+| E-1, E-2, E-4, F-1, F-2, F-3, D-1, D-2, Q-1, T-1, T-2, V-1, V-2, V-3, V-4, V-5 **+ N-1** (neu gefunden); **G-1** (2026-07-25, s. o.) | Q-2, Q-3, Q-4, R-1, V-6, F-4, F-7, E-3 |
 
 Arbeitsweise: vier parallele Teammates mit disjunktem Datei-Eigentum (Renderer / Oberfläche /
 Motor+Register / Upload-Server), jedes mit eigener Diagnose und ausdrücklicher Erlaubnis, einen Befund
@@ -189,9 +198,37 @@ Backlog Q-3): große Einzel-PDFs auf mehrere Scanner-Sessions splitten.
 
 ## Granularität / Struktur
 
-### G-1 [OFFEN / Design-Entscheidung] Unterkapitel als eigene Schreib-/Bearbeitungs-Einheit?
-Nutzer-Wunsch: „so granular wie möglich" — Frage, ob man Unterkapitel (2.1, 2.2, …) einzeln
-schreiben und bearbeiten lassen kann. **Ist-Stand (ehrlich eingeordnet):**
+### G-1 [ENTSCHIEDEN 2026-07-25 — Mittelweg C umgesetzt] Unterkapitel als eigene Schreib-/Bearbeitungs-Einheit?
+
+**Entscheidung des Menschen: Weg C (Mittelweg).** Unterkapitel werden **Schreib- und
+Tracking-Granularität**, das **Kapitel bleibt Freigabe- und Claim-Einheit**. Damit ist der Nutzerwunsch
+(„granular schreiben") erfüllt, ohne die Tore zu vervielfachen oder den roten Faden zu zerreißen.
+Verworfen: A (Status quo — Wunsch bliebe unerfüllt) und B (volle Unter-Einheit — Tor-Explosion, Risiko
+für den roten Faden, tiefer Eingriff überall).
+
+**Was gebaut wurde:**
+- **Claim-Recht (CLAUDE.md §2, LEGENDE):** neue Spalte `unterkapitel` im `claim-register.csv`; der
+  Claim-Namespace bleibt `KNN-Cxx` (einer pro Kapitel, **kein** `K02.1-…`). Die Unterkapitel-Zuordnung
+  steht in der Spalte, nie in der ID.
+- **Plan (TOR 3):** `argumentation` gliedert den Plan nach Unterkapiteln und trägt je Claim das
+  `unterkapitel` ein (Plan-Vorlage um die Spalte erweitert). **Ein** TOR 3 pro Kapitel.
+- **Schreiben:** `schreibagent`-**Unterkapitel-Modus** und `/kapitel NN 2.1` — schreibt genau einen
+  `## 2.1`-Abschnitt in die bestehende Datei, ohne die anderen anzutasten; öffnet TOR 3 nicht neu, setzt
+  TOR 4 nicht (das deckt später einmal das ganze Kapitel ab). Hilft zugleich gegen K-1 (kleinere Läufe).
+- **Editieren:** `/ueberarbeiten` war schon anker-genau; der Wunsch darf jetzt ein Unterkapitel benennen.
+- **Cockpit:** je Unterkapitel-Zeile ein **„Schreiben"** (○) bzw. **„Überarbeiten"** (✓)-Knopf (nur mit
+  Gliederungsnummer und ohne aktiven Lauf). `readClaims` liest die neue Spalte mit.
+- **Tests:** 8 neue (kapitelBefehl-Bereinigung, Register-Spaltenlage, vier Cockpit-Fälle) → **437/437**.
+
+**Bewusst offen gelassen (Folge-Idee, kein Rest):** Das Cockpit bietet den „Schreiben"-Knopf nur für
+Unterkapitel, die bereits als `##`-Überschrift in der Datei stehen (○ ohne Prosa). Ein noch gar nicht
+angelegtes Unterkapitel aus `gliederung.md` heraus per Knopf zu starten, würde verlangen, die geplanten
+Unterkapitel aus der Gliederungstabelle in den Baum zu spiegeln — ein größerer, separat zu scopender
+Schritt. Über die CLI (`/kapitel NN 2.1`) geht es schon heute.
+
+---
+
+_Ursprüngliche Befundlage (zur Nachvollziehbarkeit belassen):_ **Ist-Stand (ehrlich eingeordnet):**
 - **Geplant & vorhanden:** Unterkapitel stehen als **Struktur** in `gliederung.md` (Kapitelstruktur-
   Tabelle: 2.1/2.2/6.1–6.5/7.1–7.3 mit Budget „(in 2)", Datei „—") **plus Pflichtbausteine je
   Unterkapitel**. Das Cockpit zeigt sie als **einklappbaren Baum** (✓/○ „hat Text", Wortzahl) —
@@ -206,9 +243,10 @@ schreiben und bearbeiten lassen kann. **Ist-Stand (ehrlich eingeordnet):**
 - **Bewusst so entschieden**, weil Grundgesetz 1 (Struktur top-down) und das Claim-Register auf
   Kapitelebene ankern. Eine echte Unterkapitel-*Einheit* würde Claim-ID-Schema, Anker, `/kapitel`,
   `/ueberarbeiten`, den Tabellen-Guard und die Schreib-Einheit des `schreibagent` berühren.
-**Offene Entscheidung:** (a) beim jetzigen Design bleiben (Kapitel = Einheit; Unterkapitel werden
+~~**Offene Entscheidung:** (a) beim jetzigen Design bleiben (Kapitel = Einheit; Unterkapitel werden
 mitgeschrieben, anker-genau editierbar, im Cockpit angezeigt), oder (b) Unterkapitel als echte
-Schreib-/Bearbeitungs-Einheit als eigenes Feature scopen. Nicht im laufenden Durchlauf klären.
+Schreib-/Bearbeitungs-Einheit als eigenes Feature scopen. Nicht im laufenden Durchlauf klären.~~
+→ **Am 2026-07-25 als Mittelweg C entschieden und umgesetzt (siehe oben).**
 
 ## Kapazität / Modellzuweisung
 

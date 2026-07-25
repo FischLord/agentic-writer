@@ -35,6 +35,24 @@ test('parseCsv: leere Datei', () => {
   assert.deepEqual(rows, [])
 })
 
+// G-1 (Mittelweg C): das claim-register.csv traegt jetzt eine Spalte `unterkapitel` ZWISCHEN `kapitel`
+// und `claim`. Weil readClaims (und validate-citations.py) namensbasiert lesen, darf die neue Spalte
+// die Zuordnung der uebrigen Felder nicht verschieben — genau das haelt dieser Test fest.
+test('claim-register: neue Spalte unterkapitel verschiebt keine anderen Felder (namensbasiert)', () => {
+  const kopf = 'claim_id,kapitel,unterkapitel,claim,quelle_key,beleg_typ,seite,zitat_kurz,status'
+  const zeile = 'K02-C01,2,2.1,"Aussage, mit Komma",mueller2020,indirekt,S. 12,"kurz",BELEGT'
+  const { rows } = parseCsv(kopf + '\n' + zeile)
+  assert.equal(rows[0].unterkapitel, '2.1')
+  assert.equal(rows[0].claim, 'Aussage, mit Komma', 'das gequotete claim-Feld bleibt korrekt zugeordnet')
+  assert.equal(rows[0].quelle_key, 'mueller2020')
+  assert.equal(rows[0].status, 'BELEGT')
+  // Leeres unterkapitel (Claim auf Kapitelebene) bleibt leer, ohne die Folgespalten zu verrutschen.
+  const { rows: r2 } = parseCsv(kopf + '\nK02-C02,2,,Ganzkapitel-Aussage,mueller2020,indirekt,S. 5,kurz,OFFEN')
+  assert.equal(r2[0].unterkapitel, '')
+  assert.equal(r2[0].claim, 'Ganzkapitel-Aussage')
+  assert.equal(r2[0].status, 'OFFEN')
+})
+
 test('parseCsv: nur Kopfzeile', () => {
   const { header, rows } = parseCsv('key,autor,jahr,status')
   assert.equal(header.length, 4)

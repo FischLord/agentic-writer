@@ -436,7 +436,7 @@ async function aktion(res, body) {
       case 'rechercheplan': run = await A.starteRechercheplan(); break
       case 'scan-quellen': run = await A.starteScanQuellen(); break
       case 'pruefe-quellen': run = await A.startePruefeQuellen(); break
-      case 'kapitel': run = await A.starteKapitel(body.nummer); break
+      case 'kapitel': run = await A.starteKapitel(body.nummer, body.unterkapitel || ''); break
       case 'ueberarbeiten': run = await A.starteUeberarbeiten(body.nummer, body.wunsch || ''); break
       case 'preview': run = await A.startePreview(); break
       case 'build-final': run = await A.starteBuildFinal(); break

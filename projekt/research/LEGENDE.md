@@ -30,8 +30,9 @@ CSV-Dateien tragen keine Kommentare — hier stehen die Spalten- und Statusbedeu
 
 | Spalte       | Bedeutung |
 |--------------|-----------|
-| `claim_id`   | eindeutige ID, z. B. `K02-C03` (Kapitel 2, Claim 3) |
+| `claim_id`   | eindeutige ID, z. B. `K02-C03` (Kapitel 2, Claim 3). **Ein Namespace pro Kapitel** — es gibt kein `K02.1-…`; die Unterkapitel-Zuordnung steht in der Spalte `unterkapitel`. |
 | `kapitel`    | Kapitelnummer/-datei |
+| `unterkapitel` | optionales Unterkapitel, in dem der Claim sitzt (z. B. `2.1`). Leer = auf Kapitelebene. Erlaubt unterkapitelweises Schreiben/Prüfen, ohne den Claim-Namespace aufzuspalten (siehe CLAUDE.md §2). |
 | `claim`      | die Behauptung in einem Satz |
 | `quelle_key` | belegende Quelle (`key` aus dem Quellen-Register) |
 | `beleg_typ`  | `direkt` (wörtl. Zitat) / `indirekt` (Paraphrase) / `daten` / `sekundaer` (zitiert nach einer anderen Quelle) |

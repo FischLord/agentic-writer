@@ -582,6 +582,17 @@ Abschnitt 4) sowie vollständige Sicherheitshärtung des lokalen Servers für de
      und end-to-end im Browser verifiziert. Details siehe Abschnitt 2, „Update (2026-07-20, fünfte
      Sitzung …)".
 
+     **NACHTRAG (2026-07-25) — die „offene Frage für später" ist beantwortet (Befund G-1, Mittelweg C):**
+     Die fünfte Sitzung baute die reine **Anzeige**; die eigentliche Design-Frage („braucht es eine
+     dokumentierte Unterkapitel-Ebene?") wurde am 2026-07-25 mit **Weg C** entschieden: Unterkapitel
+     sind jetzt eine **Schreib-/Tracking-Granularität** (nicht nur Anzeige), das Kapitel bleibt aber
+     Freigabe-/Claim-Einheit. Neu: Spalte `unterkapitel` im `claim-register.csv` (Namespace bleibt
+     `KNN-Cxx`), `schreibagent`-Unterkapitel-Modus + `/kapitel NN 2.1`, und im Cockpit pro
+     Unterkapitel-Zeile ein „Schreiben"/„Überarbeiten"-Knopf. Damit ist die frühere Einschränkung „es
+     gibt keine Claim-/Review-Granularität unterhalb des Kapitels" bewusst **so belassen** (kein eigenes
+     TOR pro Unterkapitel) — aber das *Schreiben* ist jetzt unterkapitelweise möglich. Siehe
+     `BEFUNDE-echter-lauf.md` → G-1 und `decisions.md` (2026-07-25).
+
 **Zurückgestellt (Nutzer-Entscheidung nötig):**
 - **Mehrere Arbeiten parallel** — Konzept steht: getrennte Repo-Klone, die die GUI verwaltet (NICHT
   mehrere Ordner in einem Repo!). `/neue-arbeit` würde vom destruktiven Reset zum harmlosen „Projekt

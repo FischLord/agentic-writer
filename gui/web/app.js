@@ -652,6 +652,22 @@ function renderKapitel(p) {
         uz.append(marke)
         uz.append(el('span', 'unterkapitel-titel', (u.nummer ? u.nummer + ' ' : '') + u.titel))
         uz.append(el('span', 'unterkapitel-woerter', u.woerter + ' W'))
+        // Unterkapitelweise schreiben/überarbeiten — nur wenn kein Lauf aktiv ist UND das Unterkapitel
+        // eine Gliederungsnummer trägt (nur die lässt sich verlustfrei an /kapitel NN 2.1 übergeben; ohne
+        // Nummer fiele der Server auf das ganze Kapitel zurück, was hier irreführend wäre). „Schreiben"
+        // (○) füllt den noch leeren Abschnitt, „Überarbeiten" (✓) editiert ihn anker-genau.
+        if (!aktiverRun && u.nummer) {
+          if (u.hatText) {
+            const ueb = el('button', 'kapitel-knopf unter-knopf', 'Überarbeiten')
+            ueb.onclick = () => oeffneUeberarbeiten(k.nummer, titelAnzeige, u.nummer)
+            uz.append(ueb)
+          } else {
+            const btn = el('button', 'kapitel-knopf unter-knopf', 'Schreiben')
+            btn.title = 'Nur dieses Unterkapitel schreiben (setzt einen freigegebenen Kapitel-Plan voraus).'
+            btn.onclick = () => aktion({ was: 'kapitel', nummer: k.nummer, unterkapitel: u.nummer }, btn)
+            uz.append(btn)
+          }
+        }
         unterliste.append(uz)
       }
       box.append(unterliste)
@@ -1762,9 +1778,12 @@ $('vorschlaege-suche').addEventListener('input', () => {
 // ---------------------------------------------------------------- Kapitel überarbeiten
 
 let ueberarbeitenKapitel = null
-function oeffneUeberarbeiten(nummer, titel) {
+let ueberarbeitenUnter = null // optionales Unterkapitel (z. B. "2.1"), grenzt den Wunsch auf den Abschnitt ein
+function oeffneUeberarbeiten(nummer, titel, unterkapitel) {
   ueberarbeitenKapitel = nummer
-  $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ': ' + titel : ''}`
+  ueberarbeitenUnter = unterkapitel || null
+  const unter = ueberarbeitenUnter ? ` · Unterkapitel ${ueberarbeitenUnter}` : ''
+  $('ueberarbeiten-titel').textContent = `Kapitel ${nummer} überarbeiten${titel ? ': ' + titel : ''}${unter}`
   oeffneOverlay('ueberarbeiten-overlay', 'ueberarbeiten-wunsch')
 }
 $('ueberarbeiten-schliessen').onclick = () => schliesseOverlay('ueberarbeiten-overlay')
@@ -1774,9 +1793,12 @@ $('ueberarbeiten-overlay').onclick = (e) => {
 $('ueberarbeiten-start').onclick = () => {
   const wunsch = $('ueberarbeiten-wunsch').value.trim()
   if (!wunsch || ueberarbeitenKapitel == null) return
+  // Ist ein Unterkapitel gewählt, dem Wunsch voranstellen — der schreibagent grenzt die Änderung dann
+  // auf diesen Abschnitt ein (die Claim-Anker tun das ohnehin punktgenau).
+  const voll = ueberarbeitenUnter ? `Unterkapitel ${ueberarbeitenUnter}: ${wunsch}` : wunsch
   schliesseOverlay('ueberarbeiten-overlay')
   $('ueberarbeiten-wunsch').value = ''
-  aktion({ was: 'ueberarbeiten', nummer: ueberarbeitenKapitel, wunsch })
+  aktion({ was: 'ueberarbeiten', nummer: ueberarbeitenKapitel, wunsch: voll })
 }
 
 // ---------------------------------------------------------------- Quelle korrigieren

@@ -393,6 +393,7 @@ export async function readClaims() {
   const claims = rows.map((r) => ({
     id: r.claim_id || '',
     kapitel: r.kapitel || '',
+    unterkapitel: r.unterkapitel || '',
     claim: r.claim || '',
     quelle: r.quelle_key || '',
     belegTyp: r.beleg_typ || '',

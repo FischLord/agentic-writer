@@ -52,6 +52,14 @@ steuern, zu schreiben und zu prüfen. Es ist gleichzeitig **die Maschine**, **di
   fällt gezielt nur der betroffene Claim auf `OFFEN`, nicht das ganze Kapitel. Die Anker sind
   HTML-Kommentare und im DOCX-Export unsichtbar. Nur der `schreibagent` setzt/pflegt sie;
   `validate-citations.py` nutzt sie für die punktgenaue Beleg-Zuordnung.
+- **Unterkapitel sind Schreib-Granularität, nicht Beleg-Granularität.** Ein Kapitel bleibt die
+  **Einheit von Plan (TOR 3), Claim-Namespace und Freigabe (TOR 4)**. Der Claim-Register-Namespace ist
+  und bleibt `KNN-Cxx` (ein Namespace pro Kapitel) — es gibt **kein** `K02.1-Cxx`. Jeder Claim trägt
+  zusätzlich die Spalte `unterkapitel` (z. B. `2.1`, leer = auf Kapitelebene). Damit lässt sich ein
+  Kapitel **unterkapitelweise schreiben und überarbeiten** (`/kapitel NN 2.1`, `/ueberarbeiten NN`),
+  ohne die Tore zu vervielfachen: Der Plan wird je Unterkapitel *gegliedert* und **einmal** pro Kapitel
+  freigegeben; die finale Freigabe deckt **einmal** das ganze Kapitel ab, wenn alle Unterkapitel stehen
+  und geprüft sind. So bleibt der rote Faden eine Sache *einer* Kapiteldatei (Grundgesetz 1).
 - **Sekundärzitate kennzeichnen.** Liegt eine Primärquelle nur über eine andere Quelle vor, ist der
   Beleg-Typ `sekundaer` („zitiert nach …"). Eine nicht vorliegende Primärquelle wird nie als direkt
   gelesen zitiert.
@@ -125,8 +133,8 @@ zurück; der Orchestrator (Hauptsession) schreibt ihn nach `projekt/reviews/`.
 | `/stilprofil`    | `stilreferenzen/` → messbares `stilprofil.md` (zur Bestätigung durch den Menschen) |
 | `/scan-quellen`  | Durchgang 1: parallele `quellen-scanner` über neue PDFs → Register + Landkarte + Lücken → menschliche Sichtung |
 | `/pruefe-quellen`| Durchgang 1b: parallele `quellenpruefer` → CITABLE-/VERWORFEN-Empfehlung + `.bib` → menschliche Bestätigung |
-| `/kapitel`       | Kern-Orchestrierung eines Kapitels durch TOR 3 → Schreiben → Prüfung → TOR 4 |
-| `/ueberarbeiten` | bestehendes Kapitel sicher editieren: Anker-genau, betroffene Claims → `OFFEN`, TOR 4 zurückstufen, neu prüfen |
+| `/kapitel`       | Kern-Orchestrierung eines Kapitels durch TOR 3 → Schreiben → Prüfung → TOR 4. Optionales zweites Argument `NN 2.1`: schreibt **nur dieses Unterkapitel** in die bestehende Kapiteldatei (setzt einen freigegebenen Kapitel-Plan voraus; öffnet TOR 3 nicht neu, gibt TOR 4 nicht automatisch frei) |
+| `/ueberarbeiten` | bestehendes Kapitel sicher editieren: Anker-genau, betroffene Claims → `OFFEN`, TOR 4 zurückstufen, neu prüfen. Der Wunsch darf ein Unterkapitel benennen („Unterkapitel 2.1: …") — die Anker grenzen die Stelle ohnehin punktgenau ab |
 | `/preview`       | Pandoc → DOCX des aktuellen Stands (ohne harte Gates) |
 | `/build-final`   | `validate-citations.py` (Workflow-Gate) → Pandoc → finales DOCX |
 | `/neue-arbeit`   | sichert `projekt/` und setzt es auf den leeren Vorlagen-Stand zurück (neue Arbeit) |
@@ -149,6 +157,8 @@ Setup: /vorgaben + /stilprofil + Stilproben ablegen
             BLOCKED → zurück zum schreibagent
         stil-agent + authentizitaet → Vorschläge anwenden
                                        [TOR 4] → status.md
+        (großes Kapitel? nach TOR 3: /kapitel NN 2.1, /kapitel NN 2.2 … — unterkapitelweise
+         schreiben in DIESELBE Datei; ein Claim-Namespace, ein TOR 3, ein TOR 4 fürs ganze Kapitel)
   → bestehendes Kapitel ändern? → /ueberarbeiten (Anker-genau, betroffene Claims → OFFEN, TOR 4 neu)
   → Einleitung/Fazit zuletzt → final-qa → /build-final → manuelle Word-Formatierung
 ```

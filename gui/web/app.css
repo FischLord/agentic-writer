@@ -322,6 +322,9 @@ body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .unterkapitel-woerter { flex-shrink: 0; color: var(--text-leise); font-variant-numeric: tabular-nums; }
+/* Unterkapitel-Aktion ("Schreiben"/"Ueberarbeiten"): kleiner und ohne die feste Mindestbreite der
+   Kapitel-Knoepfe, damit sie in die schmale Unterkapitel-Zeile passt. */
+.unterkapitel-zeile .unter-knopf { flex-shrink: 0; min-width: 0; padding: 0.1rem 0.5rem; font-size: var(--fs-xs, 0.72rem); }
 /* Feste Mindestbreite: "Lesen" und "Ueberarbeiten" nebeneinander wirkten zerklueftet, weil jeder
    Knopf nur so breit wie sein eigener Text war -- jetzt sind alle Kapitel-Knoepfe gleich breit,
    unabhaengig davon, ob 1 oder 2 in einer Zeile stehen. */

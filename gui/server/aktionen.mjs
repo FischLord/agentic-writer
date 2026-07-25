@@ -20,9 +20,29 @@ async function starte(run, prompt) {
 
 // ---------------------------------------------------------------- Kapitel
 
-export async function starteKapitel(nummer) {
-  const run = await runs.erstelleRun({ art: 'kapitel', titel: `Kapitel ${nummer}`, kapitel: Number(nummer) })
-  return starte(run, `/kapitel ${nummer}`)
+/**
+ * Baut Titel und Slash-Command fuer einen Kapitel-Lauf — rein, damit ohne Motor/Dateisystem testbar.
+ *
+ * Optionales Unterkapitel (z. B. "2.1"): schreibt nur diesen Abschnitt in die bestehende Kapiteldatei
+ * (Unterkapitel-Modus in /kapitel). Nur Zeichen einer Gliederungsnummer (Ziffern und Punkte) werden
+ * zugelassen — der Wert landet direkt im Slash-Command-Prompt, also darf kein Leerzeichen und kein
+ * Anfuehrungszeichen aus einem Unterkapitel-TITEL durchrutschen. Ist nach dem Saeubern nichts uebrig
+ * (kein/ungueltiges Unterkapitel), laeuft das ganze Kapitel — der sichere Rueckfall.
+ */
+export function kapitelBefehl(nummer, unterkapitel) {
+  const roh = String(unterkapitel || '').trim()
+  const unter = /^\d+(?:\.\d+)*$/.test(roh) ? roh : ''
+  return {
+    unter,
+    titel: unter ? `Kapitel ${nummer} · ${unter}` : `Kapitel ${nummer}`,
+    prompt: unter ? `/kapitel ${nummer} ${unter}` : `/kapitel ${nummer}`,
+  }
+}
+
+export async function starteKapitel(nummer, unterkapitel) {
+  const { titel, prompt } = kapitelBefehl(nummer, unterkapitel)
+  const run = await runs.erstelleRun({ art: 'kapitel', titel, kapitel: Number(nummer) })
+  return starte(run, prompt)
 }
 
 export async function starteUeberarbeiten(nummer, wunsch) {
